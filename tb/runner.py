@@ -55,6 +55,10 @@ def rtl(*names: str) -> list:
     return [RTL_DIR / f"{n}.sv" for n in names]
 
 
+def harness(name: str) -> Path:
+    return HARNESS_DIR / f"{name}.sv"
+
+
 def all_rtl() -> list:
     """Every source of nic_top, in the order of sim/Makefile."""
     import subprocess

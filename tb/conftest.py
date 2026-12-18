@@ -10,3 +10,11 @@ SIM_DIR = REPO_ROOT / "sim"
 
 if str(TB_DIR) not in sys.path:
     sys.path.insert(0, str(TB_DIR))
+if str(TB_DIR / "tests") not in sys.path:
+    sys.path.insert(0, str(TB_DIR / "tests"))
+
+
+def pytest_collection_modifyitems(items):
+    """The stress and soak runs go last: they are the long ones, and the
+    stress test is the one that closes coverage."""
+    items.sort(key=lambda it: ("stress" in it.nodeid) + 2 * ("soak" in it.nodeid))
