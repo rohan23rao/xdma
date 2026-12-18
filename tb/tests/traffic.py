@@ -162,6 +162,11 @@ class Traffic:
         if k == "runt":
             return runt_frame(r, r.randrange(1, 60))
         if k == "giant":
+            if r.random() < 0.5:
+                # a UDP giant: on the fast path it comes out flagged
+                src, dst, dport = self._addr()
+                return udp_frame(src_ip=src, dst_ip=dst, sport=1, dport=dport, note="giant",
+                                 payload=r.randbytes(self.max_len - 42 + r.randrange(1, 300)))
             f = raw_frame(0x0800 if r.random() < 0.5 else 0x88B5,
                           r.randbytes(self.max_len - 14 + r.randrange(1, 300)))
             return Frame(f.data, False, "giant")

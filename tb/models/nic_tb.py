@@ -173,6 +173,11 @@ class NicTB:
         v.t_out = self.cycle
         if self.cov:
             self.cov.completion(q, v, e["status"])
+            self._cov_flow(v)
+
+    def _cov_flow(self, v):
+        if v.flow_idx is not None and self.golden.flows[v.flow_idx].match_src:
+            self.cov.hit("flow_match_src")
 
     def _on_accel(self, pkt):
         skipped = 0
@@ -199,6 +204,7 @@ class NicTB:
         v.t_out_last = pkt["t_last"]
         if self.cov:
             self.cov.accel(v, pkt)
+            self._cov_flow(v)
 
     # ---- end of test ----
     def quiet(self) -> bool:
