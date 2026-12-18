@@ -1,0 +1,42 @@
+`verilator_config
+// Global lint waivers, one reason per entry. lint/waivers_perfile.vlt adds
+// more for the per-module pass only.
+
+// Fires in every module that has `negedge rst_n` flops and an SVA
+// `disable iff (!rst_n)`. The reset rule itself is checked by
+// scripts/check_style.sh check 3.
+lint_off -rule SYNCASYNCNET
+
+// Unused outputs are left explicitly empty, e.g. `.count_o()`, rather than
+// omitted.
+lint_off -rule PINCONNECTEMPTY
+
+// Blocks take the shared beat, header and steering structs whole and read
+// the fields they need. The unread fields are other blocks' business.
+lint_off -rule UNUSEDSIGNAL -file "*rx_csum.sv" -match "*'beat_i'*"
+lint_off -rule UNUSEDSIGNAL -file "*rx_csum.sv" -match "*'hdr_i'*"
+lint_off -rule UNUSEDSIGNAL -file "*flow_steer.sv" -match "*'hdr_i'*"
+lint_off -rule UNUSEDSIGNAL -file "*accel_port.sv" -match "*'beat_i'*"
+lint_off -rule UNUSEDSIGNAL -file "*accel_port.sv" -match "*'steer_i'*"
+lint_off -rule UNUSEDSIGNAL -file "*pkt_buffer.sv" -match "*'beat_i'*"
+
+// accel_port measures latency with the low 12 bits of the cycle counter.
+lint_off -rule UNUSEDSIGNAL -file "*accel_port.sv" -match "*'ts_i'*"
+lint_off -rule UNUSEDSIGNAL -file "*accel_port.sv" -match "*'cyc_i'*"
+
+// pkt_buffer pads its SRAM word to 72 bits for the byte write mask; the
+// pad bits are written as zero and not read.
+lint_off -rule UNUSEDSIGNAL -file "*pkt_buffer.sv" -match "*'sram_rdata'*"
+
+// Registers are 32 bits wide and word aligned; address bits [1:0] are not
+// decoded.
+lint_off -rule UNUSEDSIGNAL -file "*csr.sv" -match "*addr'*"
+
+// Buffers are 8-byte aligned; the low three address bits are dropped.
+lint_off -rule UNUSEDSIGNAL -file "*dma_wr.sv" -match "*'start_addr_i'*"
+
+// Observation points for the testbench: which flow entry matched, and the
+// packet buffer fill level.
+lint_off -rule UNUSEDSIGNAL -file "*nic_top.sv" -match "*'hit_stb'*"
+lint_off -rule UNUSEDSIGNAL -file "*nic_top.sv" -match "*'hit_idx'*"
+lint_off -rule UNUSEDSIGNAL -file "*nic_top.sv" -match "*'pb_level'*"
