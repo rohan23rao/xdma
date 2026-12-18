@@ -1,0 +1,45 @@
+{
+  "top": "rx_csum",
+  "pdk": "asap7",
+  "corner": "tt",
+  "target_ps": 250.0,
+  "sram": "blackbox",
+  "flattened": true,
+  "abc_effort": "high",
+  "cells": 1008,
+  "flops": 40,
+  "area_um2": 113.81148,
+  "fanout_buffers": 7,
+  "sram_clk_to_q_ps": 200,
+  "sram_setup_ps": 50,
+  "min_period_ns": 4.3457,
+  "critical_path": {
+    "start": "beat_i[3]",
+    "end": "udp_csum_ok_o_$_DFFE_PN0P__Q",
+    "levels": 101
+  },
+  "fmax_mhz": 230.1,
+  "worst_stage_ns": 0.051,
+  "worst_stage_fanout": 9,
+  "yosys_seconds": 1.4,
+  "liberty": "asap7_rvt_tt.lib",
+  "outdir": "syn/out/rx_csum.asap7.tt",
+  "tried": [
+    {
+      "target_ps": 250.0,
+      "critical_path_ns": 4.3457,
+      "cells": 1008,
+      "area_um2": 113.81148
+    },
+    {
+      "target_ps": 1000.0,
+      "critical_path_ns": 4.3457,
+      "cells": 1008,
+      "area_um2": 113.81148
+    }
+  ],
+  "corners": {
+    "tt": 4.3457,
+    "ss": 6.5419
+  }
+}
