@@ -1,0 +1,2 @@
+`verilator_config
+// Waivers for the scaling lint pass only (`make lint-scale`). None needed.
