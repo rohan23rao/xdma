@@ -58,13 +58,19 @@ class NicTB:
     # ---- bring-up ----
     async def start(self):
         self.dut.arst_n.value = 0
-        cocotb.start_soon(Clock(self.dut.clk, CLK_NS, unit="ns").start())
+        self._clock = cocotb.start_soon(Clock(self.dut.clk, CLK_NS, unit="ns").start())
         for _ in range(4):
             await FallingEdge(self.dut.clk)
         self.dut.arst_n.value = 1
         for _ in range(4):
             await FallingEdge(self.dut.clk)
-        cocotb.start_soon(self._loop())
+        self._task = cocotb.start_soon(self._loop())
+
+    async def stop(self):
+        """End this testbench so another can reset the design in the same test."""
+        await FallingEdge(self.dut.clk)
+        self._task.cancel()
+        self._clock.cancel()
 
     async def _loop(self):
         clk = self.dut.clk

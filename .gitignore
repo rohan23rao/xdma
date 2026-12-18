@@ -28,3 +28,5 @@ syn/.work/
 sim/bench.json
 sim/coverage.json
 sim/soak_*.json
+sim/bench_part_*.json
+sim/mutations.json
