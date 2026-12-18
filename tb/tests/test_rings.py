@@ -69,6 +69,23 @@ async def test_slow_host_stalls(dut):
 
 
 @cocotb.test()
+async def test_descriptors_run_out(dut):
+    """One buffer per queue and a completion ring with plenty of room: the
+    only thing the path can run out of is descriptors. It waits for the host
+    to post more and never reads past the tail."""
+    tb = await bring_up(dut, flows=FLOWS, rx_kw=dict(gap=2500),
+                        queues={0: dict(ring_log2=2, cpl_log2=6, n_bufs=1),
+                                1: dict(ring_log2=2, cpl_log2=6, n_bufs=1)},
+                        host_kw=dict(poll_every=3000))
+    rng = random.Random(47)
+    for _ in range(200):
+        tb.send(frame(rng, rng.randrange(2), rng.randrange(1, 200)))
+    c = await tb.finish(timeout=1500000)
+    assert c["stalls"] >= 10, f"only {c['stalls']} stalls"
+    assert c["drop_no_desc"] == 0 and c["drop_buf_full"] == 0
+
+
+@cocotb.test()
 async def test_stall_fills_buffer(dut):
     """Host away, no drop_en: the path waits, the packet buffer fills, whole
     frames are dropped at the input and counted as buffer-full. When the host

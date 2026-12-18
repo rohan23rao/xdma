@@ -219,7 +219,7 @@ MUTATIONS = [
         find="    assign avail_o[gq] = q_en_i[gq] && (tail_i[gq] != head_q[gq]);",
         replace="    assign avail_o[gq] = q_en_i[gq];",
         test="tests/test_rings.py",
-        case="test_slow_host_stalls",
+        case="test_descriptors_run_out",
     ),
     dict(
         name="irq-count-off-by-one",
