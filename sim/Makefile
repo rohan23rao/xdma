@@ -168,7 +168,7 @@ bench:
 # Each mutation is a one-line RTL edit plus the test that has to fail on it.
 # `make mutate MUT=<name>` runs one.
 mutate:
-	@$(PYTHON) $(SCRIPTS)/mutate.py $(if $(MUT),--only $(MUT),)
+	@$(PYTHON) $(SCRIPTS)/mutate.py $(if $(MUT),--only $(MUT),--json $(CURDIR)/mutations.json)
 
 # syn/oss_synth.py reads the file list from here, so there is one copy of it.
 print-rtl-srcs:
