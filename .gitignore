@@ -26,3 +26,5 @@ syn/.work/
 
 # Written by the benchmark; copied into results/ by hand
 sim/bench.json
+sim/coverage.json
+sim/soak_*.json
