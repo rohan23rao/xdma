@@ -158,10 +158,13 @@ class NicTB:
         return v
 
     def _on_first(self, frame, cycle):
-        frame.v.t_first = self.cycle
+        # frames put straight on the driver have no verdict
+        if hasattr(frame, "v"):
+            frame.v.t_first = self.cycle
 
     def _on_last(self, frame, cycle):
-        frame.v.t_last = self.cycle
+        if hasattr(frame, "v"):
+            frame.v.t_last = self.cycle
 
     def note_missing(self, v):
         self.missing.append(v)
@@ -204,7 +207,16 @@ class NicTB:
                 not int(d.m_axis_accel_tvalid.value) and
                 not int(d.u_pkt_buffer.meta_valid_o.value) and
                 int(d.u_dma_top.state_q.value) == 0 and
-                self.accel.cur is None)
+                self.accel.cur is None and self._host_caught_up())
+
+    def _host_caught_up(self) -> bool:
+        """A polling host has seen every completion the hardware wrote. An
+        interrupt-driven or paused host may leave some on purpose."""
+        if self.host.use_irq or self.host.paused:
+            return True
+        heads = int(self.dut.u_dma_top.cpl_head_o.value)
+        return all(((heads >> (16 * q)) & 0xFFFF) == hq.cpl_next
+                   for q, hq in self.host.queues.items())
 
     async def drain(self, timeout: int = 200000, settle: int = 80):
         """Wait until every frame sent has either come out or cannot any more."""

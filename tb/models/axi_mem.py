@@ -91,6 +91,7 @@ class AxiMem:
 
         # observers
         self.on_write = None       # called (addr, nbytes) when a burst lands
+        self.on_aw = None          # called (addr, beats, id) when an address is taken
         self.stats = dict(aw=0, w=0, b=0, ar=0, r=0, max_wr_outstanding=0,
                           max_rd_outstanding=0, w_before_aw=0)
         self.wr_outstanding = 0
@@ -192,6 +193,8 @@ class AxiMem:
                                                    self.wr_outstanding)
             if self.keep_log:
                 self.log.append(("aw", c, aw[2], aw[0], aw[1] + 1))
+            if self.on_aw:
+                self.on_aw(aw[0], aw[1] + 1, aw[2])
         self._drive(self.awready, int(aw_ok))
 
         # ---- W ----
