@@ -52,6 +52,8 @@ def collect(version, blocks):
             continue
         files += 1
         for tc in ET.parse(p).getroot().iter("testcase"):
+            if any(c.tag == "skipped" for c in tc):
+                continue
             cases += 1
             failed += any(c.tag in ("failure", "error") for c in tc)
     v = dict(pytest_tests=files, cocotb_tests=cases, failed=failed,
