@@ -1,6 +1,7 @@
 """The DMA engine, tested through nic_top because it needs rings and a memory
 to talk to: burst splitting at 4 KB, the outstanding limit, completion after
-data, a slow slave on every channel, and the beat counts per packet."""
+data, completion entries sharing bursts, a slow slave on every channel, and
+the beat counts per packet."""
 
 import random
 from collections import deque
@@ -134,7 +135,7 @@ async def test_completion_after_data(dut):
                         cfg=dict(max_outstanding=8))
     open_data = deque()        # (addr, bytes) of data bursts with no B yet, in AW order
     snaps = {}                 # completion slot address -> open bursts when it was issued
-    state = dict(cpl=0, overlapped=0)
+    state = dict(cpl=0, overlapped=0, batched=0)
     tb.mem.keep_log = True
     done = [0]
 
@@ -151,9 +152,13 @@ async def test_completion_after_data(dut):
         if bid == 0:
             open_data.append((addr, 8 * n))
         else:
-            snaps.setdefault(addr, deque()).append(list(open_data))
-            state["cpl"] += 1
-            state["overlapped"] += bool(open_data)
+            # one burst can carry several entries, two beats each
+            assert n % 2 == 0
+            for i in range(n // 2):
+                snaps.setdefault(addr + 16 * i, deque()).append(list(open_data))
+                state["cpl"] += 1
+                state["overlapped"] += bool(open_data)
+            state["batched"] += n > 2
     tb.mem.on_aw = on_aw
     tb.hooks.append(watch_b)
 
@@ -172,6 +177,69 @@ async def test_completion_after_data(dut):
     assert state["cpl"] > 100
     # the test is only worth something if packets did overlap
     assert state["overlapped"] > 20, state
+
+
+@cocotb.test()
+async def test_completions_share_bursts(dut):
+    """Small packets at wire rate with slow memory and the default limit on
+    open bursts: completion entries pile up behind the limit and neighbours
+    in the ring go out in one burst. The ring is 32 entries and starts four
+    entries before a 4 KB boundary, so shared bursts meet both the boundary
+    and the wrap. No burst is longer than 16 beats, none crosses the
+    boundary (the memory model fails those), and every entry still arrives
+    once, after its data."""
+    tb = await bring_up(dut, flows=FLOWS, rx_kw=dict(gap=3),
+                        mem_kw=dict(latency=60, jitter=8),
+                        queues={0: {}, 1: dict(base=0x2_0000_0FC0, ring_log2=5)})
+    hq = tb.host.queues[1]
+    bursts = []
+
+    def on_aw(addr, n, bid):
+        if bid != 0:
+            bursts.append((addr, n))
+    tb.mem.on_aw = on_aw
+
+    rng = random.Random(36)
+    for _ in range(700):
+        tb.send(frame(rng, 18))
+    await tb.finish(timeout=900000, expect_no_drops=False)
+
+    assert hq.received > 150
+    assert all(n % 2 == 0 and 2 <= n <= 16 for _, n in bursts), bursts
+    assert sum(n // 2 for _, n in bursts) == hq.received
+    shared = [b for b in bursts if b[1] > 2]
+    assert len(shared) > 20, f"{len(shared)} shared bursts of {len(bursts)}"
+    # the boundary and the wrap both cut a shared burst
+    page = (hq.cpl_base | 0xFFF) + 1
+    ends_at_page = sum(1 for a, n in shared if a + 8 * n == page)
+    starts_at_page = sum(1 for a, n in bursts if a == page)
+    assert ends_at_page > 0 and starts_at_page > 0, (ends_at_page, starts_at_page)
+    last_slot = hq.cpl_base + 16 * 31
+    assert any(a <= last_slot < a + 8 * n and n > 2 for a, n in bursts), \
+        "no shared burst reached the end of the ring"
+
+
+@cocotb.test()
+async def test_lone_completion_not_starved(dut):
+    """One packet for queue 0 in the middle of queue 1 traffic that keeps
+    every write slot busy. Data bursts go ahead of a waiting completion
+    burst, but only eight of them: the lone packet's completion must not
+    wait for the other queue to go quiet."""
+    tb = await bring_up(dut, flows=FLOWS, rx_kw=dict(gap=3),
+                        mem_kw=dict(latency=60, jitter=8))
+    rng = random.Random(37)
+    # early, while the packet buffer still has room for it
+    for _ in range(10):
+        tb.send(frame(rng, 18))
+    lone = tb.send(frame(rng, 18, q=0))
+    for _ in range(900):
+        last = tb.send(frame(rng, 18))
+    await tb.finish(timeout=900000, expect_no_drops=False)
+    assert tb.host.queues[0].received == 1, "the lone packet was dropped"
+    assert lone.t_out < last.t_last, "queue 1 went quiet before the lone completion"
+    waited = lone.t_out - lone.t_last
+    assert waited < 1000, f"the lone completion waited {waited} cycles"
+    dut._log.info("lone completion after %d cycles", waited)
 
 
 @cocotb.test()
