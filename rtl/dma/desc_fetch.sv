@@ -18,9 +18,16 @@
 // Disabling a queue empties its FIFO, resets its head and throws away the
 // rest of a burst that is in flight for it.
 //
-// Latency: memory read latency + 2 cycles + 2 per descriptor, off the packet
+// The burst a queue would issue next (address and length) is worked out
+// one cycle and registered; the queue is picked from those registers in the
+// next. A plan is only used if the cycle it was made in was idle, so it has
+// seen every descriptor of the burst before. What can change after that
+// only makes the plan too small: software posts more, or a packet takes a
+// descriptor out of the FIFO.
+//
+// Latency: memory read latency + 3 cycles + 2 per descriptor, off the packet
 // path as long as the FIFO is not empty.
-// Critical path: head -> ring index mask -> min of four -> burst length.
+// Critical path: head -> ring index mask -> min of four -> plan register.
 
 module desc_fetch
   import nic_pkg::*;
@@ -85,6 +92,9 @@ module desc_fetch
   logic [NUM_Q-1:0][K_W-1:0]      k_c;
   logic [NUM_Q-1:0][ADDR_W-1:0]   addr_c;
   logic [NUM_Q-1:0]               want;
+  logic [NUM_Q-1:0][K_W-1:0]      plan_k_q;
+  logic [NUM_Q-1:0][ADDR_W-1:0]   plan_addr_q;
+  logic [NUM_Q-1:0]               plan_ok_q;    // made in an idle cycle, queue enabled
 
   for (genvar gq = 0; gq < int'(NUM_Q); gq++) begin : gen_q
     logic [PTR_W-1:0] idx_mask;
@@ -112,7 +122,7 @@ module desc_fetch
     end
 
     assign k_c[gq]  = k[K_W-1:0];
-    assign want[gq] = q_en_i[gq] && (k != '0);
+    assign want[gq] = q_en_i[gq] && plan_ok_q[gq] && (plan_k_q[gq] != '0);
 
     assign valid_o[gq] = (count_q[gq] != '0);
     assign desc_o[gq]  = dq_t'(mem_q[gq * FIFO_DEPTH + 32'(rd_ptr_q[gq])]);
@@ -173,16 +183,19 @@ module desc_fetch
       wr_ptr_q    <= '0;
       rd_ptr_q    <= '0;
       count_q     <= '0;
+      plan_k_q    <= '0;
+      plan_addr_q <= '0;
+      plan_ok_q   <= '0;
     end else begin
       unique case (state_q)
         S_IDLE: begin
           kill_q <= 1'b0;
           if (pick_valid) begin
             fq_q         <= pick;
-            araddr_q     <= addr_c[pick];
-            arlen_q      <= 8'({k_c[pick], 1'b0}) - 8'd1;
-            beats_q      <= {k_c[pick], 1'b0};
-            head_q[pick] <= head_q[pick] + PTR_W'(k_c[pick]);
+            araddr_q     <= plan_addr_q[pick];
+            arlen_q      <= 8'({plan_k_q[pick], 1'b0}) - 8'd1;
+            beats_q      <= {plan_k_q[pick], 1'b0};
+            head_q[pick] <= head_q[pick] + PTR_W'(plan_k_q[pick]);
             rr_q         <= (32'(pick) == NUM_Q - 1) ? '0 : QI_W'(32'(pick) + 1);
             state_q      <= S_AR;
           end
@@ -203,6 +216,9 @@ module desc_fetch
       if ((state_q != S_IDLE) && !q_en_i[fq_q]) kill_q <= 1'b1;
 
       for (int unsigned i = 0; i < NUM_Q; i++) begin
+        plan_k_q[i]    <= k_c[i];
+        plan_addr_q[i] <= addr_c[i];
+        plan_ok_q[i]   <= q_en_i[i] && (state_q == S_IDLE) && !pick_valid;
         if (push && (32'(fq_q) == i)) wr_ptr_q[i] <= wr_ptr_q[i] + FP_W'(1);
         if (pop_i[i] && valid_o[i]) rd_ptr_q[i] <= rd_ptr_q[i] + FP_W'(1);
         unique case ({push && (32'(fq_q) == i), pop_i[i] && valid_o[i]})

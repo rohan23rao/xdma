@@ -34,9 +34,16 @@
 //   head   entries whose own write response is back; what software and the
 //          interrupt logic see
 //
-// Latency: memory write latency + 3 cycles from the last data response to
+// The record at the head of the queue is moved into a register together
+// with the address of its slot before it is offered to the write engine.
+// The slot address of each queue is kept in a register and stepped by 16,
+// or back to the base at the end of the ring, so no address is computed on
+// the way out.
+//
+// Latency: memory write latency + 4 cycles from the last data response to
 // the head update.
-// Critical path: wr -> ring index mask -> 64-bit address add.
+// Critical path: record FIFO read -> queue select -> slot address mux ->
+// entry register.
 
 module cpl_wr
   import nic_pkg::*;
@@ -145,37 +152,47 @@ module cpl_wr
   assign ret_wr.qid   = rec.qid;
   assign ret_wr.ts    = rec.ts;
 
-  // ---- issue ----
+  // ---- prepare: record and slot address into the entry register ----
   logic [QI_W-1:0]   q;
   logic [PTR_W-1:0]  idx_mask;
-  logic [PTR_W-1:0]  ring_idx;
+  logic              at_end;
   logic              phase;
   logic              data_landed;
+  logic              load;
+
+  logic [NUM_Q-1:0][ADDR_W-1:0] slot_addr_q;   // address of entry wr_q
+  logic                         ent_valid_q;
+  rec_t                         ent_q;
+  logic [ADDR_W-1:0]            ent_addr_q;
+  logic                         ent_phase_q;
 
   // responses of one ID are in order: once as many data bursts have been
   // answered as were queued up to the end of this packet, all of its data
   // is in memory
-  assign data_landed = SEQ_W'(acked_i - rec.seq_end) < SEQ_W'(1 << (SEQ_W - 1));
+  assign data_landed = SEQ_W'(acked_i - ent_q.seq_end) < SEQ_W'(1 << (SEQ_W - 1));
 
   assign q        = (32'(rec.qid) < NUM_Q) ? QI_W'(rec.qid) : '0;
   assign idx_mask = PTR_W'((32'd1 << size_i[q]) - 32'd1);
-  assign ring_idx = wr_q[q] & idx_mask;
+  assign at_end   = (wr_q[q] & idx_mask) == idx_mask;
   assign phase    = !wr_q[q][size_i[q]];
 
-  assign cpl_valid_o  = rec_rd_valid && data_landed && ret_wr_ready;
-  assign cpl_addr_o   = {base_i[q][ADDR_W-1:4], 4'd0} + {44'd0, ring_idx, 4'd0};
-  assign rec_rd_ready = cpl_valid_o && cpl_ready_i;
+  // the entry register is free, or is being handed over this cycle
+  assign load         = rec_rd_valid && ret_wr_ready && (!ent_valid_q || cpl_ready_i);
+  assign rec_rd_ready = load;
+
+  assign cpl_valid_o = ent_valid_q && data_landed;
+  assign cpl_addr_o  = ent_addr_q;
 
   always_comb begin
     cpl_data_o               = '0;
-    cpl_data_o[15:0]         = 16'(rec.len);
-    cpl_data_o[31:16]        = 16'(rec.status);
-    cpl_data_o[16+ST_TRUNC]  = rec.trunc;
-    cpl_data_o[47:32]        = rec.flow_id;
-    cpl_data_o[55:48]        = 8'(rec.qid);
-    cpl_data_o[95:64]        = rec.ts;
-    cpl_data_o[111:96]       = rec.cookie;
-    cpl_data_o[127]          = phase;
+    cpl_data_o[15:0]         = 16'(ent_q.len);
+    cpl_data_o[31:16]        = 16'(ent_q.status);
+    cpl_data_o[16+ST_TRUNC]  = ent_q.trunc;
+    cpl_data_o[47:32]        = ent_q.flow_id;
+    cpl_data_o[55:48]        = 8'(ent_q.qid);
+    cpl_data_o[95:64]        = ent_q.ts;
+    cpl_data_o[111:96]       = ent_q.cookie;
+    cpl_data_o[127]          = ent_phase_q;
   end
 
   // ---- retire ----
@@ -200,19 +217,37 @@ module cpl_wr
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      alloc_q <= '0;
-      wr_q    <= '0;
-      head_q  <= '0;
+      alloc_q     <= '0;
+      wr_q        <= '0;
+      head_q      <= '0;
+      slot_addr_q <= '0;
+      ent_valid_q <= 1'b0;
+      ent_q       <= '0;
+      ent_addr_q  <= '0;
+      ent_phase_q <= 1'b0;
     end else begin
+      if (cpl_valid_o && cpl_ready_i) ent_valid_q <= 1'b0;
+      if (load) begin
+        ent_valid_q <= 1'b1;
+        ent_q       <= rec;
+        ent_addr_q  <= slot_addr_q[q];
+        ent_phase_q <= phase;
+      end
+
       for (int unsigned i = 0; i < NUM_Q; i++) begin
         if (alloc_stb_i && (32'(alloc_q_i) == i)) alloc_q[i] <= alloc_q[i] + PTR_W'(1);
-        if (rec_rd_ready && (32'(q) == i))        wr_q[i]    <= wr_q[i] + PTR_W'(1);
+        if (load && (32'(q) == i)) begin
+          wr_q[i]        <= wr_q[i] + PTR_W'(1);
+          slot_addr_q[i] <= at_end ? {base_i[i][ADDR_W-1:4], 4'd0}
+                                   : (slot_addr_q[i] + ADDR_W'(16));
+        end
         if (done_stb_o[i])                        head_q[i]  <= head_q[i] + PTR_W'(1);
         // a disabled queue starts over from slot 0 when it is enabled again
         if (!q_en_i[i]) begin
-          alloc_q[i] <= '0;
-          wr_q[i]    <= '0;
-          head_q[i]  <= '0;
+          alloc_q[i]     <= '0;
+          wr_q[i]        <= '0;
+          head_q[i]      <= '0;
+          slot_addr_q[i] <= {base_i[i][ADDR_W-1:4], 4'd0};
         end
       end
     end
@@ -229,6 +264,13 @@ module cpl_wr
     else $error("cpl_wr: entry changed while being handed over");
 
   for (genvar gq = 0; gq < int'(NUM_Q); gq++) begin : gen_sva
+    // the stepped slot address is the one the ring formula gives
+    a_slot_addr : assert property (@(posedge clk) disable iff (!rst_n)
+      q_en_i[gq] |-> (slot_addr_q[gq] ==
+                      {base_i[gq][ADDR_W-1:4], 4'd0} +
+                      {44'd0, wr_q[gq] & PTR_W'((32'd1 << size_i[gq]) - 32'd1), 4'd0}))
+      else $error("cpl_wr: slot address out of step with the write pointer");
+
     // head <= wr <= alloc, and alloc never laps what software has consumed
     a_order : assert property (@(posedge clk) disable iff (!rst_n)
       q_en_i[gq] |-> ((PTR_W'(wr_q[gq] - head_q[gq]) <= PTR_W'(2 * DMA_REC_DEPTH)) &&
