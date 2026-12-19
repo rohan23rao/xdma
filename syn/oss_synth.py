@@ -36,7 +36,7 @@ TOP_PARAMS = {}
 
 # Modules replaced by an empty stub and marked as black boxes. A behavioural
 # array would otherwise map to flip-flops.
-BLACKBOX = ("sram_1rw",)
+BLACKBOX = ("sram_1r1w",)
 
 # Per PDK: Liberty path, the cell that drives the inputs in STA, the buffer
 # for high-fanout nets, the default abc delay targets in ps (one unreachable,
@@ -78,7 +78,7 @@ def rtl_sources(sram):
     out = []
     for f in files:
         base = os.path.basename(f)
-        if base == "sram_1rw.sv" and sram == "blackbox":
+        if base == "sram_1r1w.sv" and sram == "blackbox":
             out.append(os.path.join(ROOT, "syn", "blackbox", base))
         else:
             out.append(f)

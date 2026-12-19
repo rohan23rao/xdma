@@ -1,6 +1,6 @@
 // Packet buffer: store-and-forward FIFO between the frame stream and the DMA.
 //
-// Frames are written into a single-port SRAM as they arrive, before anyone
+// Frames are written into a two-port SRAM as they arrive, before anyone
 // knows whether they will be kept. The verdict comes with the last beat. A
 // kept frame moves the commit pointer past itself and pushes one record into
 // the metadata FIFO; any other frame moves the write pointer back to the
@@ -10,18 +10,21 @@
 // is dropped whole and drop_full_stb_o pulses (only for frames that were to
 // be kept).
 //
-// The SRAM has one port and the write side owns it whenever a beat arrives.
-// Reads take the cycles in between and go through a small output FIFO, so
-// rd_valid_o / rd_ready_i is an ordinary stream.
+// The SRAM has a write port and a read port. Writes never wait, and reads
+// do not wait for writes: a word is read in any cycle the output FIFO has
+// room for it. rd_valid_o / rd_ready_i is an ordinary stream.
 //
-// Each word is 72 bits: 64 of data and a last flag, padded to whole bytes
-// because the SRAM model has a byte write mask.
+// The two ports never meet on one address. A read is always below the
+// commit pointer and a write at or above it, and when the two wrap onto the
+// same slot the buffer is full and the write is refused.
+//
+// Each word is 65 bits: 64 of data and a last flag.
 //
 // Latency: a frame is readable 1 cycle after its last beat; first word out
 // 2 cycles after that (SRAM read, output FIFO).
-// Throughput: write 1 beat per cycle; read at most 1 word per cycle and only
-// in cycles with no write.
-// Critical path: pointers -> full compare -> SRAM write enable / address mux.
+// Throughput: write 1 beat per cycle and read 1 word per cycle, at the same
+// time.
+// Critical path: pointers -> full compare -> SRAM write enable.
 
 module pkt_buffer
   import nic_pkg::*;
@@ -52,7 +55,7 @@ module pkt_buffer
 );
 
   localparam int unsigned OUT_DEPTH = 4;
-  localparam int unsigned SRAM_W    = 72;
+  localparam int unsigned SRAM_W    = DATA_W + 1;
 
   logic [AW:0] wr_ptr_q;
   logic [AW:0] commit_ptr_q;
@@ -87,7 +90,7 @@ module pkt_buffer
 
   assign avail    = (commit_ptr_q != rd_ptr_q);
   // a word already in the SRAM output counts against the output FIFO
-  assign rd_issue = !do_wr && avail && ((out_count + {2'b00, pend_q}) < 3'(OUT_DEPTH));
+  assign rd_issue = avail && ((out_count + {2'b00, pend_q}) < 3'(OUT_DEPTH));
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -115,16 +118,16 @@ module pkt_buffer
     end
   end
 
-  sram_1rw #(
+  sram_1r1w #(
     .WIDTH (SRAM_W),
     .DEPTH (WORDS)
   ) u_sram (
     .clk     (clk),
-    .en_i    (do_wr || rd_issue),
     .we_i    (do_wr),
-    .addr_i  (do_wr ? wr_ptr_q[AW-1:0] : rd_ptr_q[AW-1:0]),
-    .wdata_i ({7'd0, beat_i.last, beat_i.data}),
-    .wmask_i ('1),
+    .waddr_i (wr_ptr_q[AW-1:0]),
+    .wdata_i ({beat_i.last, beat_i.data}),
+    .re_i    (rd_issue),
+    .raddr_i (rd_ptr_q[AW-1:0]),
     .rdata_o (sram_rdata)
   );
 
@@ -136,7 +139,7 @@ module pkt_buffer
     .rst_n      (rst_n),
     .wr_valid_i (pend_q),
     .wr_ready_o (out_wr_ready),
-    .wr_data_i  (sram_rdata[DATA_W:0]),
+    .wr_data_i  (sram_rdata),
     .rd_valid_o (rd_valid_o),
     .rd_ready_i (rd_ready_i),
     .rd_data_o  ({rd_last_o, rd_data_o}),
@@ -173,6 +176,10 @@ module pkt_buffer
   a_read_committed : assert property (@(posedge clk) disable iff (!rst_n)
     rd_issue |-> (commit_ptr_q != rd_ptr_q))
     else $error("pkt_buffer: read past the commit pointer");
+
+  a_ports_apart : assert property (@(posedge clk) disable iff (!rst_n)
+    (do_wr && rd_issue) |-> (wr_ptr_q[AW-1:0] != rd_ptr_q[AW-1:0]))
+    else $error("pkt_buffer: read and write on the same word");
 
   a_out_fifo_room : assert property (@(posedge clk) disable iff (!rst_n)
     pend_q |-> out_wr_ready)

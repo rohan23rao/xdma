@@ -1,6 +1,6 @@
 `verilator_config
 // Waivers for `make lint-synth-bb`, which lints the design with
-// syn/blackbox/sram_1rw.sv in place of the behavioural array, the same
+// syn/blackbox/sram_1r1w.sv in place of the behavioural array, the same
 // source set synthesis reads.
 //
 // The stub has ports that go nowhere, so unused/undriven warnings on that

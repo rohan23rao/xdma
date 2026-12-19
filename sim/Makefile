@@ -21,7 +21,7 @@ RTL_SRCS := \
 	$(RTL_DIR)/pkg/nic_pkg.sv \
 	$(RTL_DIR)/common/reset_sync.sv \
 	$(RTL_DIR)/common/fifo.sv \
-	$(RTL_DIR)/common/sram_1rw.sv \
+	$(RTL_DIR)/common/sram_1r1w.sv \
 	$(RTL_DIR)/rx/rx_parser.sv \
 	$(RTL_DIR)/rx/rx_csum.sv \
 	$(RTL_DIR)/rx/flow_steer.sv \
@@ -71,11 +71,11 @@ lint-synth:
 	  $(WAIVERS) $(WAIVERS_SYNTH) $(RTL_SRCS)
 	@echo "lint-synth: clean"
 
-# The same again with syn/blackbox/sram_1rw.sv in place of the behavioural
+# The same again with syn/blackbox/sram_1r1w.sv in place of the behavioural
 # array. Catches a stub whose port list has drifted from the real module.
 WAIVERS_BB := $(ROOT)/lint/waivers_blackbox.vlt
 SYN_DIR    := $(ROOT)/syn
-RTL_SRCS_BB := $(patsubst $(RTL_DIR)/common/sram_1rw.sv,$(SYN_DIR)/blackbox/sram_1rw.sv,$(RTL_SRCS))
+RTL_SRCS_BB := $(patsubst $(RTL_DIR)/common/sram_1r1w.sv,$(SYN_DIR)/blackbox/sram_1r1w.sv,$(RTL_SRCS))
 
 lint-synth-bb:
 	@echo "== verilator --lint-only -Wall -DSYNTHESIS, black boxes substituted =="
@@ -95,7 +95,7 @@ lint-style:
 
 # Lint each module as its own top as well, so a module nothing instantiates
 # yet is still fully checked.
-LIB_MODULES := reset_sync fifo sram_1rw
+LIB_MODULES := reset_sync fifo sram_1r1w
 BLOCK_MODULES := rx_parser rx_csum flow_steer realigner accel_port pkt_buffer desc_fetch dma_wr cpl_wr dma_top irq_coalesce lat_hist csr
 
 # Second SystemVerilog front end. Skipped with a notice if slang is not
