@@ -142,6 +142,10 @@ module dma_top
   logic [ADDR_W-1:0] cpl_addr;
   logic [127:0]      cpl_data;
   logic        cpl_b_stb;
+  logic [3:0]  cpl_b_cnt;
+  logic [QI_W-1:0] cpl_q;
+  logic [QI_W-1:0] cpl_b_q;
+  logic        done;
   logic        rec_ready;
 
   dq_t              dq;
@@ -230,7 +234,9 @@ module dma_top
     .rd_err_stb_o  (rd_err_stb_o)
   );
 
-  dma_wr u_dma_wr (
+  dma_wr #(
+    .NUM_Q (NUM_Q)
+  ) u_dma_wr (
     .clk               (clk),
     .rst_n             (rst_n),
     .max_outstanding_i (max_outstanding_i),
@@ -249,7 +255,10 @@ module dma_top
     .cpl_ready_o       (cpl_ready),
     .cpl_addr_i        (cpl_addr),
     .cpl_data_i        (cpl_data),
+    .cpl_q_i           (cpl_q),
     .cpl_b_stb_o       (cpl_b_stb),
+    .cpl_b_q_o         (cpl_b_q),
+    .cpl_b_cnt_o       (cpl_b_cnt),
     .awvalid_o         (m_awvalid_o),
     .awready_i         (m_awready_i),
     .awaddr_o          (m_awaddr_o),
@@ -303,8 +312,12 @@ module dma_top
     .cpl_ready_i  (cpl_ready),
     .cpl_addr_o   (cpl_addr),
     .cpl_data_o   (cpl_data),
+    .cpl_q_o      (cpl_q),
     .cpl_b_stb_i  (cpl_b_stb),
+    .cpl_b_q_i    (cpl_b_q),
+    .cpl_b_cnt_i  (cpl_b_cnt),
     .done_stb_o   (done_stb),
+    .done_o       (done),
     .done_len_o   (q_pkt_len_o),
     .done_ts_o    (done_ts),
     .done_trunc_o (done_trunc)
@@ -317,7 +330,7 @@ module dma_top
   assign q_pkt_stb_o        = done_stb;
   assign drop_no_desc_stb_o = drop;
   assign stall_stb_o        = host_wait && !stalled_q;
-  assign trunc_stb_o        = cpl_b_stb && done_trunc;
+  assign trunc_stb_o        = done && done_trunc;
 
   // registered: the latency only feeds a histogram, and without the register
   // the cycle counter input would run straight through to an output
@@ -326,7 +339,7 @@ module dma_top
       lat_stb_o <= 1'b0;
       lat_o     <= '0;
     end else begin
-      lat_stb_o <= cpl_b_stb;
+      lat_stb_o <= done;
       lat_o     <= (age[TS_W-1:16] != '0) ? 16'hFFFF : age[15:0];
     end
   end
