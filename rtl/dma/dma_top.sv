@@ -16,8 +16,8 @@
 // The ordering rule has not changed: a completion entry is issued only
 // after the write response of the packet's last data burst. Software reads
 // the buffer as soon as it sees the entry, and on AXI the only proof that a
-// write has landed is its B response. Completions are issued in packet
-// order.
+// write has landed is its B response. Completions are handed to the write
+// engine in packet order; it may write neighbours of one queue in one burst.
 //
 // A queue with no descriptor in the FIFO stalls the path until one arrives.
 // The stall counter counts packets that waited for software: nothing in the
