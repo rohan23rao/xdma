@@ -1,0 +1,14 @@
+{
+ "pytest_tests": 18,
+ "cocotb_tests": 86,
+ "failed": 0,
+ "test_files": 13,
+ "coverage_bins": 90,
+ "coverage_hit": 84,
+ "coverage_frames": 8320,
+ "soak_seeds": 4,
+ "soak_frames": 104000,
+ "soak_cycles": 10747634,
+ "mutations": 25,
+ "mutations_killed": 25
+}
