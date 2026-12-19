@@ -174,8 +174,8 @@ MUTATIONS = [
         file=CPL,
         why="The completion may only be issued once every data burst has "
             "its write response.",
-        find="  assign cpl_valid_o  = rec_rd_valid && data_landed && ret_wr_ready;",
-        replace="  assign cpl_valid_o  = rec_rd_valid && ret_wr_ready;",
+        find="  assign cpl_valid_o = ent_valid_q && data_landed;",
+        replace="  assign cpl_valid_o = ent_valid_q;",
         test="tests/test_dma.py",
         case="test_completion_after_data",
     ),
