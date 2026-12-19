@@ -75,7 +75,7 @@ module accel_port
   assign sel    = beat_valid_i && steer_valid_i && steer_i.to_accel;
   assign first  = sel && !started_q && (idx == {4'd0, steer_i.pay_off[6:3]});
   assign lo     = first ? steer_i.pay_off[2:0] : 3'd0;
-  assign nkeep  = popcount8(beat_i.keep);
+  assign nkeep  = keep_count(beat_i.keep);
   assign avail  = (nkeep > {1'b0, lo}) ? (nkeep - {1'b0, lo}) : 4'd0;
   assign rem    = started_q ? rem_q : steer_i.pay_len;
   assign take_n = (rem < 16'(avail)) ? rem[3:0] : avail;

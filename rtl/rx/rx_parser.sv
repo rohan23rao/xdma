@@ -5,7 +5,8 @@
 // each field. The offsets move with the VLAN tag (L3 at 14 or 18) and with
 // the IHL (L4 at L3 + 4*IHL), so nothing is aligned to a beat.
 //
-// The IPv4 header checksum is summed here as the header goes by. The UDP
+// The IPv4 header checksum is summed here as the header goes by, in
+// carry-save form (see nic_pkg): three compressors per beat and no adder. The UDP
 // checksum is rx_csum's job; this module tells it where L4 starts.
 //
 // The MAC cannot be stalled, so s_tready_o is constant 1 and nothing here
@@ -15,7 +16,7 @@
 // beat that completed the header and holds to the frame's last beat.
 // Throughput: one beat per cycle.
 // Critical path: s_tdata -> ethertype compare -> L3 offset -> per-lane
-// index compares -> field muxes, and s_tdata -> checksum adders.
+// index compares -> field muxes, and byte count -> length compares.
 
 module rx_parser
   import nic_pkg::*;
@@ -65,7 +66,7 @@ module rx_parser
     logic [15:0] dport;
     logic [15:0] ulen;
     logic [15:0] ucsum;
-    logic [15:0] ipsum;
+    oc_cs_t      ipsum;      // header checksum so far, carry-save
   } pst_t;
 
   logic              in_frame_q;
@@ -76,6 +77,7 @@ module rx_parser
   pst_t              st_d;
 
   logic              sof;
+  logic              fresh;
   logic              take;
   logic [7:0]        n;
   pst_t              base;
@@ -85,9 +87,13 @@ module rx_parser
 
   assign sof         = s_tvalid_i && !in_frame_q;
   assign take        = s_tvalid_i && (sof ? en_i : active_q);
-  assign n           = sof ? 8'd0 : cnt_q;
-  assign base        = sof ? '0 : st_q;
-  assign nbytes_base = sof ? '0 : nbytes_q;
+  // Between frames the state reads as empty. This is "sof" without
+  // s_tvalid_i in it: when the input is not valid nothing is registered, so
+  // the valid bit does not have to reach the field logic.
+  assign fresh       = !in_frame_q;
+  assign n           = fresh ? 8'd0 : cnt_q;
+  assign base        = fresh ? '0 : st_q;
+  assign nbytes_base = fresh ? '0 : nbytes_q;
 
   logic [7:0] b [KEEP_W];
   for (genvar gi = 0; gi < int'(KEEP_W); gi++) begin : gen_lane
@@ -104,7 +110,6 @@ module rx_parser
   logic [10:0] idx;
   logic [15:0] w [4];
   logic        in_hdr;
-  logic [19:0] ipsum_wide;
 
   always_comb begin
     st_d = base;
@@ -169,8 +174,7 @@ module rx_parser
       w[j]   = {(in_hdr && s_tkeep_i[2 * j])     ? b[2 * j]     : 8'd0,
                 (in_hdr && s_tkeep_i[2 * j + 1]) ? b[2 * j + 1] : 8'd0};
     end
-    ipsum_wide = 20'(base.ipsum) + 20'(w[0]) + 20'(w[1]) + 20'(w[2]) + 20'(w[3]);
-    st_d.ipsum = oc_fold(ipsum_wide);
+    st_d.ipsum = oc_csa6(base.ipsum.s, base.ipsum.c, w[0], w[1], w[2], w[3]);
   end
 
   // ---- what this beat settles ----
@@ -188,7 +192,7 @@ module rx_parser
   logic             done_d;
   logic             done_base;
 
-  assign nbytes_sum = {1'b0, nbytes_base} + (LEN_W + 1)'(popcount8(s_tkeep_i));
+  assign nbytes_sum = {1'b0, nbytes_base} + (LEN_W + 1)'(keep_count(s_tkeep_i));
   assign nbytes_d   = nbytes_sum[LEN_W] ? '1 : nbytes_sum[LEN_W-1:0];
 
   assign l3_d = st_d.vlan ? 7'(L3_OFF_VLAN) : 7'(L3_OFF_PLAIN);
@@ -200,14 +204,14 @@ module rx_parser
   assign is_ipv4_d   = ip_hdr && (nbytes_d >= LEN_W'(l3_d) + LEN_W'(20));
   assign udp_cand    = is_ipv4_d && (st_d.proto == PROTO_UDP) && !st_d.frag;
   assign is_udp_d    = udp_cand && (nbytes_d >= LEN_W'(l4_d) + LEN_W'(8));
-  assign ip_ok_d     = is_ipv4_d && (nbytes_d >= LEN_W'(l4_d)) && (st_d.ipsum == 16'hFFFF);
+  assign ip_ok_d     = is_ipv4_d && (nbytes_d >= LEN_W'(l4_d)) && oc_cs_ok(st_d.ipsum);
 
   // The header is settled when the frame turns out not to be IPv4, or IPv4
   // but not UDP, or when the last byte of the UDP header has gone by. A
   // frame that ends first is classified by what was seen.
   assign done_d    = s_tlast_i || (et_known && !ip_possible) ||
                      (is_ipv4_d && !udp_cand) || is_udp_d;
-  assign done_base = sof ? 1'b0 : hdr_valid_o;
+  assign done_base = fresh ? 1'b0 : hdr_valid_o;
 
   // ---- registers ----
   beat_t            beat_q;
