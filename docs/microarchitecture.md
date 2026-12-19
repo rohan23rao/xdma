@@ -35,6 +35,8 @@ no descriptor or completion slot (if the queue is set to drop).
 | 5 | first payload beat on `m_axis_accel` | |
 | last + 2 | | commit or rollback, record queued |
 
+![receive pipeline](img/rx_parser.png)
+
 ## Parser (`rtl/rx/rx_parser.sv`)
 
 Ethernet II, one optional 802.1Q tag, IPv4 with any header length, UDP.
@@ -43,11 +45,12 @@ compares its byte index in the frame with the offset of each field. The
 offsets move with the tag (IP header at 14 or 18) and the header length
 (UDP header at that plus 4 x IHL), so nothing is aligned to a beat.
 
-The IPv4 header checksum is summed here as the header goes by.
+The IPv4 header checksum is summed here as the header goes by, in the
+carry-save form described under the UDP checksum.
 
 - Latency: 1 cycle.
 - Critical path: input beat, ethertype compare, layer 3 offset, per-lane
-  compares, checksum adders, `ip_ok` flop.
+  compares, carry-save rows, compare, `ip_ok` flop.
 
 ## UDP checksum (`rtl/rx/rx_csum.sv`)
 
@@ -55,9 +58,19 @@ Beside the parser's output. Each beat adds its four 16-bit words to a
 ones' complement sum. Bytes before the UDP header and after the UDP length
 (Ethernet padding) are masked. The pseudo-header is added at the end.
 
+The running sum is kept as two 16-bit words, a sum word and a carry word,
+and no carry is propagated while the frame goes by. A ones' complement sum
+wraps its carry out back into bit 0, so in a carry-save row the carry
+word's top bit goes to its bottom bit and nothing else is needed. Six
+words (two held, four new) reduce to two in three levels of full adders.
+The check at the end needs no adder either: the two words add up to
+0xFFFF exactly when one is the inverse of the other, or when both are
+0xFFFF.
+
 - Latency: verdict with the frame's last beat, one stage after the parser.
-- Critical path: beat, byte mask, five-input adder, fold, pseudo-header
-  add, fold, compare, in one cycle on the last beat.
+- Critical path: beat, byte mask, carry-save rows for the beat and the
+  pseudo-header, compare. The mask and the control around it are now most
+  of it.
 
 ## Flow table (`rtl/rx/flow_steer.sv`)
 
@@ -153,10 +166,16 @@ arrives. With drop enabled for the queue the packet is dropped instead,
 but only when there is no descriptor anywhere: FIFO empty, ring empty and
 no read in flight.
 
+The slot address of each completion ring is a register that steps by 16
+and goes back to the base at the end of the ring, and the size and
+address of the next descriptor read are worked out a cycle before the
+read is issued. Neither computes a 64-bit address on the way out.
+
 - Latency: a 64-byte frame has its completion in memory two memory round
   trips after it reaches the head of the packet buffer (data, then
   completion). The descriptor read is off the packet's path.
-- Critical path: completion ring index, mask, 64-bit address add.
+- Critical path: descriptor ring head, entries to the end of the ring and
+  to the page boundary, fetch plan register.
 
 ## Registers (`rtl/csr/`)
 
