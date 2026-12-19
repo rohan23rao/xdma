@@ -1,7 +1,6 @@
 # Status
 
-Working notes, kept current after every milestone. Deleted when everything
-is done.
+Working notes, kept current after every milestone.
 
 ## Done
 
@@ -29,15 +28,16 @@ is done.
 - v3 measured, written up and tagged: carry-save checksums and three
   register stages, 2.83 to 1.53 ns.
 
+- v4 measured, written up and tagged: completion entries share write
+  bursts. 29 mutations, all killed.
+
 ## Open
 
-- v4: completion entries that are neighbours in the ring share a write
-  burst, one staged burst per queue. Written in a second worktree, passes
-  the DMA, ring, system and error tests there. Full regression, mutations
-  and measurement still to do.
-- Tags `v1` to `v3` exist only in the local clone: the remote refused tag
+- Tags `v1` to `v4` exist only in the local clone: the remote refused tag
   pushes. The commits are in `docs/results.md`; `git tag v1 <commit>`
   recreates them.
+- Not done: formal proofs (optional), a fast path of four cycles, a
+  measurement of `AXI_LIMIT` settings other than the reset value.
 
 ## Reproduce
 
@@ -55,6 +55,4 @@ is done.
 
 ## Next
 
-1. Finish v4: full regression, mutations, benchmark, synthesis of
-   `dma_top` and `nic_top`, write-up, tag.
-2. Final pass over the docs against the code.
+Nothing in progress.
