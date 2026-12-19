@@ -288,8 +288,16 @@ module accel_port
   assign m_tuser_o = rd_entry.last && rd_entry.bad;
   assign m_tflow_o = rd_entry.flow_id;
 
-  assign lat_stb_o = m_tvalid_o && m_tready_i && rd_entry.first;
-  assign lat_o     = cyc_i[LAT_W-1:0] - rd_entry.ts;
+  // registered: it only feeds a histogram
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      lat_stb_o <= 1'b0;
+      lat_o     <= '0;
+    end else begin
+      lat_stb_o <= m_tvalid_o && m_tready_i && rd_entry.first;
+      lat_o     <= cyc_i[LAT_W-1:0] - rd_entry.ts;
+    end
+  end
 
 `ifndef SYNTHESIS
   a_no_overflow : assert property (@(posedge clk) disable iff (!rst_n)
