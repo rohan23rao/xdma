@@ -23,13 +23,20 @@ is done.
 - Benchmark, synthesis flow, report generator.
 - v1 measured, written up and tagged.
 
+- v2 measured, written up and tagged: descriptor read-ahead, overlapped
+  packets, two-port packet buffer. 25 mutations, all killed.
+
 ## Open
 
-- v2: slow path throughput. Descriptors read ahead, packets overlapped in
-  the DMA, a packet buffer memory that can be read while it is written.
-- v3: clock period (checksum arithmetic on the input beat).
-- v4: to be decided from the v3 reports.
-- `docs/img/rx_parser.png` and `docs/img/dma.png` are not drawn yet.
+- v3: clock period. Carry-save checksums and three register stages are
+  written and pass the tests in a second worktree; a first synthesis of
+  the whole design gives 1.53 ns against 2.83. Not measured or merged yet.
+- v4: the limit on open write bursts (see the README's "what limits it
+  now").
+- `docs/img/rx_parser.png` comes with v3.
+- Tags `v1` and `v2` exist only in the local clone: the remote refused tag
+  pushes. The commits are in `docs/results.md`; `git tag v1 <commit>`
+  recreates them.
 
 ## Reproduce
 
@@ -47,5 +54,6 @@ is done.
 
 ## Next
 
-1. Finish v2, full regression, benchmark, synthesize the changed blocks.
-2. Tag `v2`, then read its reports.
+1. Finish v3: full regression, mutations, benchmark, synthesis of the
+   touched blocks, write-up, tag.
+2. v4 from the v3 reports.
