@@ -203,10 +203,7 @@ module desc_fetch
       if ((state_q != S_IDLE) && !q_en_i[fq_q]) kill_q <= 1'b1;
 
       for (int unsigned i = 0; i < NUM_Q; i++) begin
-        if (push && (32'(fq_q) == i)) begin
-          mem_q[i * FIFO_DEPTH + 32'(wr_ptr_q[i])] <= push_data;
-          wr_ptr_q[i] <= wr_ptr_q[i] + FP_W'(1);
-        end
+        if (push && (32'(fq_q) == i)) wr_ptr_q[i] <= wr_ptr_q[i] + FP_W'(1);
         if (pop_i[i] && valid_o[i]) rd_ptr_q[i] <= rd_ptr_q[i] + FP_W'(1);
         unique case ({push && (32'(fq_q) == i), pop_i[i] && valid_o[i]})
           2'b10:   count_q[i] <= count_q[i] + FC_W'(1);
@@ -221,6 +218,15 @@ module desc_fetch
           count_q[i]  <= '0;
         end
       end
+    end
+  end
+
+  // The storage has no reset, and so it is not in the block above: an
+  // array written in a block with an asynchronous reset gets the reset net
+  // as a data input to every write enable.
+  always_ff @(posedge clk) begin // no-reset: entries are only read after they are written
+    for (int unsigned i = 0; i < NUM_Q; i++) begin
+      if (push && (32'(fq_q) == i)) mem_q[i * FIFO_DEPTH + 32'(wr_ptr_q[i])] <= push_data;
     end
   end
 

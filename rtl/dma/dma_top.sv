@@ -318,8 +318,18 @@ module dma_top
   assign drop_no_desc_stb_o = drop;
   assign stall_stb_o        = host_wait && !stalled_q;
   assign trunc_stb_o        = cpl_b_stb && done_trunc;
-  assign lat_stb_o          = cpl_b_stb;
-  assign lat_o              = (age[TS_W-1:16] != '0) ? 16'hFFFF : age[15:0];
+
+  // registered: the latency only feeds a histogram, and without the register
+  // the cycle counter input would run straight through to an output
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      lat_stb_o <= 1'b0;
+      lat_o     <= '0;
+    end else begin
+      lat_stb_o <= cpl_b_stb;
+      lat_o     <= (age[TS_W-1:16] != '0) ? 16'hFFFF : age[15:0];
+    end
+  end
 
 `ifndef SYNTHESIS
   // one packet in the collector at a time, and a record slot was reserved
