@@ -23,6 +23,7 @@ no place and route.
 <!-- report:summary -->
 |  | clock, ns | bus rate, Gb/s | fast path, cycles | fast path, ns | slow path 64 B, cycles | slow path 64 B, ns | slow path kept at wire rate, 64 B | 1518 B | cells | flops |
 |---|---|---|---|---|---|---|---|---|---|---|
+| **v3** | 1.53 | 41.9 | 5 | 7.6 | 135 | 206 | 36.3% | 82.6% | 87,754 | 19,592 |
 | **v2** | 2.83 | 22.6 | 5 | 14.1 | 135 | 382 | 36.3% | 82.6% | 86,570 | 19,130 |
 | **v1** | 2.82 | 22.7 | 5 | 14.1 | 198 | 559 | 5.4% | 25.4% | 61,016 | 13,237 |
 <!-- /report:summary -->
@@ -52,6 +53,65 @@ How these are measured and what they leave out is in
 
 Newest first. Each one starts from what the synthesis, timing and benchmark
 reports of the one before it said.
+
+### v3: the clock
+
+**What the v2 reports said.** The whole design closed at 2.83 ns and the
+worst path had not moved since v1: 69 cells from the input pins through
+the IPv4 header checksum to one flop in the parser. The UDP checksum block
+on its own was worse, 4.35 ns and 101 cells. Both fold a ones' complement
+sum with full carry-propagate adders in the cycle the data arrives.
+
+**What changed.**
+
+- Both checksums keep their running sum as two words, sum and carry, and
+  never propagate a carry. The end-around carry of ones' complement
+  arithmetic is a wire in that form. The final check compares the two
+  words with each other and needs no adder.
+- The number of valid bytes in a beat comes from a priority encode of
+  `tkeep` instead of a population count. `tkeep` is contiguous; an
+  assertion holds the MAC to that.
+- The parser's field muxes are steered by a registered "not in a frame"
+  flag instead of one worked out from `tvalid` in the same cycle.
+- With the checksums out of the way I listed the worst slack per register
+  for the whole design and gave three more paths a register stage: the
+  completion slot address (now stepped, not computed), the descriptor
+  fetch plan, and the fast path's latency output.
+
+**Result.**
+
+| | v2 | v3 |
+|---|---|---|
+| clock, ASAP7 typical | 2.83 ns | 1.53 ns |
+| clock, ASAP7 slow | 4.25 ns | 2.32 ns |
+| clock, sky130 | 19.15 ns | 9.12 ns |
+| parser alone | 2.63 ns | 1.54 ns |
+| UDP checksum alone | 4.35 ns | 2.43 ns |
+| fast path | 5 cycles, 14.1 ns | 5 cycles, 7.6 ns |
+| 64 B slow path latency, median | 135 cycles, 382 ns | 135 cycles, 206 ns |
+
+Nothing changed in cycles: the benchmark's median latencies are within one
+cycle of v2 and its throughput shares within one percentage point.
+
+**Cost.** 86,570 to 87,754 cells, which is inside the noise of the flow,
+and 19,130 to 19,592 flops for the new register stages and the wider
+checksum state.
+
+**What went wrong on the way.**
+
+- One of my mutations stopped meaning anything. It made the old compare
+  accept a sum of zero; in the new form the matching edit accepts a state
+  that no input can produce, so no test can kill it. I replaced it with
+  one that drops a bit from the compare.
+- After the reset problem in v2 I added a check to the timing script that
+  counts flop data pins the reset can reach. It reported zero. I ran it on
+  the v2 commit that had the bug and it still reported zero: it used a
+  command OpenSTA does not have, inside a `catch`. Fixed, it found 2,944
+  pins on that commit. Then it failed the whole design for one pin, the
+  second flop of the reset synchronizer, which I had to exclude.
+- The checksum block on its own still reports 2.43 ns, mostly the byte
+  mask plus the 40% input and output budgets a block is charged. In the
+  whole design it is not near the top of the list.
 
 ### v2: the slow path stops waiting for itself
 
@@ -155,23 +215,24 @@ the ports, the ring formats and the register map.
   and its completion entry, and `AXI_LIMIT` resets to 4. With 50-cycle
   memory that is one packet every 30 cycles; the wire delivers one every
   11.
-- The clock. Checksum arithmetic on the input beat with no register in
-  front of it.
+- The clock has no single worst path left. The ten slowest registers are
+  within 13% of each other and sit in the parser, the register block, the
+  descriptor fetch, the checksum and the write engine.
 
 ## Verification
 
 <!-- report:verification -->
-|  | v2 | v1 |
-|---|---|---|
-| test files | 13 | 13 |
-| tests | 86 | 81 |
-| failing | 0 | 0 |
-| coverage bins hit | 84 | 84 |
-| coverage bins | 90 | 90 |
-| frames in the soak runs | 104,000 | 104,000 |
-| cycles in the soak runs | 10,747,982 | 10,873,656 |
-| mutations | 25 | 23 |
-| mutations killed | 25 | 23 |
+|  | v3 | v2 | v1 |
+|---|---|---|---|
+| test files | 13 | 13 | 13 |
+| tests | 86 | 86 | 81 |
+| failing | 0 | 0 | 0 |
+| coverage bins hit | 84 | 84 | 84 |
+| coverage bins | 90 | 90 | 90 |
+| frames in the soak runs | 104,000 | 104,000 | 104,000 |
+| cycles in the soak runs | 10,747,634 | 10,747,982 | 10,873,656 |
+| mutations | 25 | 25 | 23 |
+| mutations killed | 25 | 25 | 23 |
 <!-- /report:verification -->
 
 Every frame the testbench sends is classified by a Python model first, and
