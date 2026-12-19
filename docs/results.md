@@ -9,6 +9,7 @@ write. Nothing is typed in.
 <!-- report:commits -->
 | version | commit |
 |---|---|
+| v3 | not tagged yet |
 | v2 | `ba518bafb7` |
 | v1 | `311fff382a` |
 <!-- /report:commits -->
@@ -36,14 +37,14 @@ flow is known) to the first payload beat out, and from the last beat in to
 the last beat out. Accelerator always ready, 200 frames per size.
 
 <!-- report:fast -->
-| frame | v2 | v1 |
-|---|---|---|
-| 64 B | 5 / 6 cycles, 14.1 / 17.0 ns | 5 / 6 cycles, 14.1 / 16.9 ns |
-| 128 B | 5 / 6 cycles, 14.1 / 17.0 ns | 5 / 6 cycles, 14.1 / 16.9 ns |
-| 256 B | 5 / 6 cycles, 14.1 / 17.0 ns | 5 / 6 cycles, 14.1 / 16.9 ns |
-| 512 B | 5 / 6 cycles, 14.1 / 17.0 ns | 5 / 6 cycles, 14.1 / 16.9 ns |
-| 1024 B | 5 / 6 cycles, 14.1 / 17.0 ns | 5 / 6 cycles, 14.1 / 16.9 ns |
-| 1518 B | 5 / 5 cycles, 14.1 / 14.1 ns | 5 / 5 cycles, 14.1 / 14.1 ns |
+| frame | v3 | v2 | v1 |
+|---|---|---|---|
+| 64 B | 5 / 6 cycles, 7.6 / 9.2 ns | 5 / 6 cycles, 14.1 / 17.0 ns | 5 / 6 cycles, 14.1 / 16.9 ns |
+| 128 B | 5 / 6 cycles, 7.6 / 9.2 ns | 5 / 6 cycles, 14.1 / 17.0 ns | 5 / 6 cycles, 14.1 / 16.9 ns |
+| 256 B | 5 / 6 cycles, 7.6 / 9.2 ns | 5 / 6 cycles, 14.1 / 17.0 ns | 5 / 6 cycles, 14.1 / 16.9 ns |
+| 512 B | 5 / 6 cycles, 7.6 / 9.2 ns | 5 / 6 cycles, 14.1 / 17.0 ns | 5 / 6 cycles, 14.1 / 16.9 ns |
+| 1024 B | 5 / 6 cycles, 7.6 / 9.2 ns | 5 / 6 cycles, 14.1 / 17.0 ns | 5 / 6 cycles, 14.1 / 16.9 ns |
+| 1518 B | 5 / 5 cycles, 7.6 / 7.6 ns | 5 / 5 cycles, 14.1 / 14.1 ns | 5 / 5 cycles, 14.1 / 14.1 ns |
 <!-- /report:fast -->
 
 ## Slow path latency
@@ -52,32 +53,32 @@ Last beat of the frame to the completion entry's write response, one
 frame at a time, 200 frames per size.
 
 <!-- report:slow -->
-| memory latency, cycles | frame | v2 | v1 |
-|---|---|---|---|
-| 20 | 64 B | 75 (worst 87), 212 ns | 107 (worst 118), 302 ns |
-| 20 | 128 B | 91 (worst 99), 257 ns | 123 (worst 133), 347 ns |
-| 20 | 256 B | 108 (worst 115), 306 ns | 140 (worst 150), 395 ns |
-| 20 | 512 B | 142 (worst 150), 402 ns | 174 (worst 185), 491 ns |
-| 20 | 1024 B | 211 (worst 218), 597 ns | 242 (worst 253), 683 ns |
-| 20 | 1518 B | 275 (worst 283), 778 ns | 307 (worst 319), 867 ns |
-| 50 | 64 B | 135 (worst 203), 382 ns | 198 (worst 208), 559 ns |
-| 50 | 128 B | 151 (worst 212), 427 ns | 213 (worst 224), 601 ns |
-| 50 | 256 B | 169 (worst 209), 478 ns | 230 (worst 240), 649 ns |
-| 50 | 512 B | 203 (worst 210), 574 ns | 264 (worst 275), 745 ns |
-| 50 | 1024 B | 275 (worst 285), 778 ns | 337 (worst 351), 951 ns |
-| 50 | 1518 B | 345 (worst 356), 976 ns | 406 (worst 419), 1146 ns |
-| 100 | 64 B | 235 (worst 408), 665 ns | 347 (worst 357), 980 ns |
-| 100 | 128 B | 251 (worst 413), 710 ns | 362 (worst 374), 1022 ns |
-| 100 | 256 B | 268 (worst 408), 758 ns | 380 (worst 392), 1073 ns |
-| 100 | 512 B | 302 (worst 407), 854 ns | 414 (worst 424), 1169 ns |
-| 100 | 1024 B | 425 (worst 468), 1202 ns | 536 (worst 549), 1513 ns |
-| 100 | 1518 B | 545 (worst 555), 1542 ns | 658 (worst 668), 1858 ns |
-| 200 | 64 B | 436 (worst 800), 1233 ns | 647 (worst 657), 1827 ns |
-| 200 | 128 B | 451 (worst 806), 1276 ns | 663 (worst 674), 1872 ns |
-| 200 | 256 B | 468 (worst 811), 1324 ns | 680 (worst 692), 1920 ns |
-| 200 | 512 B | 502 (worst 814), 1420 ns | 714 (worst 723), 2016 ns |
-| 200 | 1024 B | 725 (worst 971), 2051 ns | 937 (worst 948), 2645 ns |
-| 200 | 1518 B | 945 (worst 1127), 2673 ns | 1156 (worst 1172), 3264 ns |
+| memory latency, cycles | frame | v3 | v2 | v1 |
+|---|---|---|---|---|
+| 20 | 64 B | 75 (worst 83), 115 ns | 75 (worst 87), 212 ns | 107 (worst 118), 302 ns |
+| 20 | 128 B | 91 (worst 98), 139 ns | 91 (worst 99), 257 ns | 123 (worst 133), 347 ns |
+| 20 | 256 B | 108 (worst 116), 165 ns | 108 (worst 115), 306 ns | 140 (worst 150), 395 ns |
+| 20 | 512 B | 142 (worst 150), 217 ns | 142 (worst 150), 402 ns | 174 (worst 185), 491 ns |
+| 20 | 1024 B | 210 (worst 218), 321 ns | 211 (worst 218), 597 ns | 242 (worst 253), 683 ns |
+| 20 | 1518 B | 276 (worst 283), 422 ns | 275 (worst 283), 778 ns | 307 (worst 319), 867 ns |
+| 50 | 64 B | 135 (worst 195), 206 ns | 135 (worst 203), 382 ns | 198 (worst 208), 559 ns |
+| 50 | 128 B | 151 (worst 213), 231 ns | 151 (worst 212), 427 ns | 213 (worst 224), 601 ns |
+| 50 | 256 B | 168 (worst 210), 257 ns | 169 (worst 209), 478 ns | 230 (worst 240), 649 ns |
+| 50 | 512 B | 202 (worst 214), 309 ns | 203 (worst 210), 574 ns | 264 (worst 275), 745 ns |
+| 50 | 1024 B | 274 (worst 285), 419 ns | 275 (worst 285), 778 ns | 337 (worst 351), 951 ns |
+| 50 | 1518 B | 345 (worst 355), 527 ns | 345 (worst 356), 976 ns | 406 (worst 419), 1146 ns |
+| 100 | 64 B | 235 (worst 398), 359 ns | 235 (worst 408), 665 ns | 347 (worst 357), 980 ns |
+| 100 | 128 B | 251 (worst 398), 383 ns | 251 (worst 413), 710 ns | 362 (worst 374), 1022 ns |
+| 100 | 256 B | 268 (worst 404), 409 ns | 268 (worst 408), 758 ns | 380 (worst 392), 1073 ns |
+| 100 | 512 B | 302 (worst 402), 461 ns | 302 (worst 407), 854 ns | 414 (worst 424), 1169 ns |
+| 100 | 1024 B | 424 (worst 458), 648 ns | 425 (worst 468), 1202 ns | 536 (worst 549), 1513 ns |
+| 100 | 1518 B | 545 (worst 556), 833 ns | 545 (worst 555), 1542 ns | 658 (worst 668), 1858 ns |
+| 200 | 64 B | 435 (worst 795), 665 ns | 436 (worst 800), 1233 ns | 647 (worst 657), 1827 ns |
+| 200 | 128 B | 451 (worst 806), 689 ns | 451 (worst 806), 1276 ns | 663 (worst 674), 1872 ns |
+| 200 | 256 B | 468 (worst 803), 715 ns | 468 (worst 811), 1324 ns | 680 (worst 692), 1920 ns |
+| 200 | 512 B | 502 (worst 810), 767 ns | 502 (worst 814), 1420 ns | 714 (worst 723), 2016 ns |
+| 200 | 1024 B | 725 (worst 964), 1108 ns | 725 (worst 971), 2051 ns | 937 (worst 948), 2645 ns |
+| 200 | 1518 B | 945 (worst 1126), 1444 ns | 945 (worst 1127), 2673 ns | 1156 (worst 1172), 3264 ns |
 <!-- /report:slow -->
 
 ## Slow path throughput
@@ -87,29 +88,29 @@ memory. Delivered frames per offered frame; the rest are dropped whole at
 the packet buffer and counted.
 
 <!-- report:throughput -->
-| frame | v2 | v1 |
-|---|---|---|
-| 64 B | 36.3%, 32.98 / kcycle, 11.66 Mpps | 5.4%, 4.89 / kcycle, 1.73 Mpps |
-| 128 B | 57.3%, 30.17 / kcycle, 10.66 Mpps | 7.1%, 3.76 / kcycle, 1.33 Mpps |
-| 256 B | 69.9%, 19.96 / kcycle, 7.06 Mpps | 6.7%, 1.91 / kcycle, 0.68 Mpps |
-| 512 B | 74.9%, 11.19 / kcycle, 3.95 Mpps | 24.7%, 3.69 / kcycle, 1.31 Mpps |
-| 1024 B | 80.9%, 6.18 / kcycle, 2.18 Mpps | 33.2%, 2.53 / kcycle, 0.90 Mpps |
-| 1518 B | 82.6%, 4.28 / kcycle, 1.51 Mpps | 25.4%, 1.31 / kcycle, 0.47 Mpps |
-| imix | 56.3%, 11.48 / kcycle, 4.06 Mpps | 8.3%, 1.70 / kcycle, 0.60 Mpps |
+| frame | v3 | v2 | v1 |
+|---|---|---|---|
+| 64 B | 36.3%, 32.98 / kcycle, 21.59 Mpps | 36.3%, 32.98 / kcycle, 11.66 Mpps | 5.4%, 4.89 / kcycle, 1.73 Mpps |
+| 128 B | 57.2%, 30.12 / kcycle, 19.72 Mpps | 57.3%, 30.17 / kcycle, 10.66 Mpps | 7.1%, 3.76 / kcycle, 1.33 Mpps |
+| 256 B | 69.7%, 19.92 / kcycle, 13.04 Mpps | 69.9%, 19.96 / kcycle, 7.06 Mpps | 6.7%, 1.91 / kcycle, 0.68 Mpps |
+| 512 B | 74.9%, 11.19 / kcycle, 7.32 Mpps | 74.9%, 11.19 / kcycle, 3.95 Mpps | 24.7%, 3.69 / kcycle, 1.31 Mpps |
+| 1024 B | 80.9%, 6.18 / kcycle, 4.04 Mpps | 80.9%, 6.18 / kcycle, 2.18 Mpps | 33.2%, 2.53 / kcycle, 0.90 Mpps |
+| 1518 B | 82.6%, 4.28 / kcycle, 2.80 Mpps | 82.6%, 4.28 / kcycle, 1.51 Mpps | 25.4%, 1.31 / kcycle, 0.47 Mpps |
+| imix | 55.7%, 11.35 / kcycle, 7.43 Mpps | 56.3%, 11.48 / kcycle, 4.06 Mpps | 8.3%, 1.70 / kcycle, 0.60 Mpps |
 <!-- /report:throughput -->
 
 The same with different memory latencies and numbers of queues, IMIX:
 
 <!-- report:sweep -->
-| frame (v2) | 1 queue, memory 50 | 2 queues, memory 50 | 4 queues, memory 50 | 2 queues, memory 20 | 2 queues, memory 100 | 2 queues, memory 200 |
+| frame (v3) | 1 queue, memory 50 | 2 queues, memory 50 | 4 queues, memory 50 | 2 queues, memory 20 | 2 queues, memory 100 | 2 queues, memory 200 |
 |---|---|---|---|---|---|---|
-| 64 B | 36.2%, 11.63 Mpps | 36.3%, 11.66 Mpps | 36.3%, 11.67 Mpps | 69.6%, 22.37 Mpps | 20.0%, 6.41 Mpps | 10.5%, 3.36 Mpps |
-| 128 B | 57.3%, 10.65 Mpps | 57.3%, 10.66 Mpps | 57.1%, 10.63 Mpps | 92.2%, 17.16 Mpps | 32.9%, 6.12 Mpps | 17.7%, 3.29 Mpps |
-| 256 B | 69.8%, 7.05 Mpps | 69.9%, 7.06 Mpps | 69.9%, 7.06 Mpps | 100.0%, 10.10 Mpps | 40.1%, 4.05 Mpps | 21.5%, 2.17 Mpps |
-| 512 B | 75.1%, 3.96 Mpps | 74.9%, 3.95 Mpps | 74.9%, 3.95 Mpps | 97.0%, 5.12 Mpps | 44.5%, 2.35 Mpps | 24.4%, 1.29 Mpps |
-| 1024 B | 80.9%, 2.18 Mpps | 80.9%, 2.18 Mpps | 80.9%, 2.18 Mpps | 95.8%, 2.58 Mpps | 48.6%, 1.31 Mpps | 26.5%, 0.71 Mpps |
-| 1518 B | 82.6%, 1.51 Mpps | 82.6%, 1.51 Mpps | 82.6%, 1.51 Mpps | 95.1%, 1.74 Mpps | 49.5%, 0.91 Mpps | 26.7%, 0.49 Mpps |
-| imix | 55.0%, 3.97 Mpps | 56.3%, 4.06 Mpps | 55.7%, 4.01 Mpps | 90.6%, 6.53 Mpps | 32.2%, 2.32 Mpps | 17.5%, 1.26 Mpps |
+| 64 B | 36.3%, 21.59 Mpps | 36.3%, 21.59 Mpps | 36.3%, 21.57 Mpps | 69.6%, 41.39 Mpps | 19.9%, 11.86 Mpps | 10.5%, 6.24 Mpps |
+| 128 B | 57.1%, 19.69 Mpps | 57.2%, 19.72 Mpps | 57.1%, 19.67 Mpps | 92.1%, 31.72 Mpps | 33.0%, 11.38 Mpps | 17.7%, 6.10 Mpps |
+| 256 B | 69.8%, 13.05 Mpps | 69.7%, 13.04 Mpps | 69.9%, 13.06 Mpps | 100.0%, 18.69 Mpps | 40.1%, 7.49 Mpps | 21.6%, 4.03 Mpps |
+| 512 B | 75.1%, 7.34 Mpps | 74.9%, 7.32 Mpps | 74.9%, 7.32 Mpps | 97.0%, 9.48 Mpps | 44.5%, 4.35 Mpps | 24.3%, 2.37 Mpps |
+| 1024 B | 81.2%, 4.06 Mpps | 80.9%, 4.04 Mpps | 80.9%, 4.04 Mpps | 95.8%, 4.79 Mpps | 48.6%, 2.43 Mpps | 26.5%, 1.32 Mpps |
+| 1518 B | 82.6%, 2.80 Mpps | 82.6%, 2.80 Mpps | 82.6%, 2.80 Mpps | 95.1%, 3.22 Mpps | 49.5%, 1.68 Mpps | 26.7%, 0.90 Mpps |
+| imix | 55.3%, 7.37 Mpps | 55.7%, 7.43 Mpps | 56.1%, 7.49 Mpps | 90.3%, 12.05 Mpps | 32.2%, 4.30 Mpps | 17.7%, 2.36 Mpps |
 <!-- /report:sweep -->
 
 ## Fast path throughput
@@ -118,15 +119,15 @@ The same offered load to flows that go to the accelerator port, which is
 always ready.
 
 <!-- report:fast_throughput -->
-| frame | v2 | v1 |
-|---|---|---|
-| 64 B | 100.0%, 0 dropped | 100.0%, 0 dropped |
-| 128 B | 100.0%, 0 dropped | 100.0%, 0 dropped |
-| 256 B | 100.0%, 0 dropped | 100.0%, 0 dropped |
-| 512 B | 100.0%, 0 dropped | 100.0%, 0 dropped |
-| 1024 B | 99.9%, 0 dropped | 99.9%, 0 dropped |
-| 1518 B | 99.8%, 0 dropped | 99.8%, 0 dropped |
-| imix | 100.0%, 0 dropped | 100.0%, 0 dropped |
+| frame | v3 | v2 | v1 |
+|---|---|---|---|
+| 64 B | 100.0%, 0 dropped | 100.0%, 0 dropped | 100.0%, 0 dropped |
+| 128 B | 100.0%, 0 dropped | 100.0%, 0 dropped | 100.0%, 0 dropped |
+| 256 B | 100.0%, 0 dropped | 100.0%, 0 dropped | 100.0%, 0 dropped |
+| 512 B | 100.0%, 0 dropped | 100.0%, 0 dropped | 100.0%, 0 dropped |
+| 1024 B | 99.9%, 0 dropped | 99.9%, 0 dropped | 99.9%, 0 dropped |
+| 1518 B | 99.8%, 0 dropped | 99.8%, 0 dropped | 99.8%, 0 dropped |
+| imix | 100.0%, 0 dropped | 100.0%, 0 dropped | 100.0%, 0 dropped |
 <!-- /report:fast_throughput -->
 
 ## Bus cost
@@ -134,14 +135,14 @@ always ready.
 AXI beats per packet and the share of write beats that carry packet bytes.
 
 <!-- report:dma -->
-| frame | v2 | v1 |
-|---|---|---|
-| 64 B | 10.0 write, 2.3 read, 2.0 bursts, 61% | 10.0 write, 2.0 read, 2.0 bursts, 62% |
-| 128 B | 18.0 write, 2.3 read, 2.0 bursts, 76% | 18.0 write, 2.0 read, 2.0 bursts, 78% |
-| 256 B | 34.0 write, 2.3 read, 3.0 bursts, 87% | 34.0 write, 2.0 read, 3.0 bursts, 88% |
-| 512 B | 66.0 write, 2.3 read, 5.0 bursts, 93% | 66.0 write, 2.0 read, 5.0 bursts, 93% |
-| 1024 B | 130.0 write, 2.3 read, 9.0 bursts, 96% | 130.0 write, 2.0 read, 9.0 bursts, 97% |
-| 1518 B | 192.0 write, 2.3 read, 13.0 bursts, 97% | 192.0 write, 2.0 read, 13.0 bursts, 98% |
+| frame | v3 | v2 | v1 |
+|---|---|---|---|
+| 64 B | 10.0 write, 2.3 read, 2.0 bursts, 61% | 10.0 write, 2.3 read, 2.0 bursts, 61% | 10.0 write, 2.0 read, 2.0 bursts, 62% |
+| 128 B | 18.0 write, 2.3 read, 2.0 bursts, 76% | 18.0 write, 2.3 read, 2.0 bursts, 76% | 18.0 write, 2.0 read, 2.0 bursts, 78% |
+| 256 B | 34.0 write, 2.3 read, 3.0 bursts, 87% | 34.0 write, 2.3 read, 3.0 bursts, 87% | 34.0 write, 2.0 read, 3.0 bursts, 88% |
+| 512 B | 66.0 write, 2.3 read, 5.0 bursts, 93% | 66.0 write, 2.3 read, 5.0 bursts, 93% | 66.0 write, 2.0 read, 5.0 bursts, 93% |
+| 1024 B | 130.0 write, 2.3 read, 9.0 bursts, 96% | 130.0 write, 2.3 read, 9.0 bursts, 96% | 130.0 write, 2.0 read, 9.0 bursts, 97% |
+| 1518 B | 192.0 write, 2.3 read, 13.0 bursts, 97% | 192.0 write, 2.3 read, 13.0 bursts, 97% | 192.0 write, 2.0 read, 13.0 bursts, 98% |
 <!-- /report:dma -->
 
 ## Synthesis
@@ -175,46 +176,46 @@ which version its numbers are from.
 ASAP7, typical corner:
 
 <!-- report:blocks_tt -->
-| block | v2 | v1 |
-|---|---|---|
-| nic_top (whole design) | 2.83 ns, 86,570 cells, 19,130 flops | 2.82 ns, 61,016 cells, 13,237 flops |
-| parser | 2.63 ns (as v1) | 2.63 ns, 2,775 cells, 333 flops |
-| UDP checksum | 4.35 ns (as v1) | 4.35 ns, 1,008 cells, 40 flops |
-| flow table | 2.77 ns (as v1) | 2.77 ns, 9,748 cells, 1,795 flops |
-| accelerator port | 2.77 ns (as v1) | 2.77 ns, 15,117 cells, 3,580 flops |
-| packet buffer | 0.99 ns, 10,830 cells, 2,721 flops | 1.04 ns, 10,832 cells, 2,721 flops |
-| DMA | 5.27 ns, 40,035 cells, 9,197 flops | 6.42 ns, 14,537 cells, 3,299 flops |
-| registers | 1.71 ns (as v1) | 1.71 ns, 7,957 cells, 1,490 flops |
+| block | v3 | v2 | v1 |
+|---|---|---|---|
+| nic_top (whole design) | 1.53 ns, 87,754 cells, 19,592 flops | 2.83 ns, 86,570 cells, 19,130 flops | 2.82 ns, 61,016 cells, 13,237 flops |
+| parser | 1.54 ns, 2,896 cells, 349 flops | 2.63 ns (as v1) | 2.63 ns, 2,775 cells, 333 flops |
+| UDP checksum | 2.43 ns, 1,176 cells, 56 flops | 4.35 ns (as v1) | 4.35 ns, 1,008 cells, 40 flops |
+| flow table | 2.77 ns, 9,748 cells, 1,795 flops | 2.77 ns (as v1) | 2.77 ns, 9,748 cells, 1,795 flops |
+| accelerator port | 1.43 ns, 15,112 cells, 3,593 flops | 2.77 ns (as v1) | 2.77 ns, 15,117 cells, 3,580 flops |
+| packet buffer | 0.99 ns, 10,830 cells, 2,721 flops | 0.99 ns, 10,830 cells, 2,721 flops | 1.04 ns, 10,832 cells, 2,721 flops |
+| DMA | 6.17 ns, 41,278 cells, 9,616 flops | 5.27 ns, 40,035 cells, 9,197 flops | 6.42 ns, 14,537 cells, 3,299 flops |
+| registers | 1.74 ns, 7,976 cells, 1,490 flops | 1.71 ns (as v1) | 1.71 ns, 7,957 cells, 1,490 flops |
 <!-- /report:blocks_tt -->
 
 ASAP7, slow corner:
 
 <!-- report:blocks_ss -->
-| block | v2 | v1 |
-|---|---|---|
-| nic_top (whole design) | 4.25 ns | 4.26 ns |
-| parser | 3.95 ns (as v1) | 3.95 ns |
-| UDP checksum | 6.54 ns (as v1) | 6.54 ns |
-| flow table | 4.19 ns (as v1) | 4.19 ns |
-| accelerator port | 4.14 ns (as v1) | 4.14 ns |
-| packet buffer | 1.47 ns | 1.54 ns |
-| DMA | 7.88 ns | 9.69 ns |
-| registers | 2.60 ns (as v1) | 2.60 ns |
+| block | v3 | v2 | v1 |
+|---|---|---|---|
+| nic_top (whole design) | 2.32 ns | 4.25 ns | 4.26 ns |
+| parser | 2.31 ns | 3.95 ns (as v1) | 3.95 ns |
+| UDP checksum | 3.64 ns | 6.54 ns (as v1) | 6.54 ns |
+| flow table | 4.19 ns | 4.19 ns (as v1) | 4.19 ns |
+| accelerator port | 2.13 ns | 4.14 ns (as v1) | 4.14 ns |
+| packet buffer | 1.47 ns | 1.47 ns | 1.54 ns |
+| DMA | 9.35 ns | 7.88 ns | 9.69 ns |
+| registers | 2.64 ns | 2.60 ns (as v1) | 2.60 ns |
 <!-- /report:blocks_ss -->
 
 sky130, typical corner:
 
 <!-- report:blocks_sky130 -->
-| block | v2 | v1 |
-|---|---|---|
-| nic_top (whole design) | 19.15 ns | 19.75 ns |
-| parser | 20.28 ns (as v1) | 20.28 ns |
-| UDP checksum | 31.95 ns (as v1) | 31.95 ns |
-| flow table | 17.47 ns (as v1) | 17.47 ns |
-| accelerator port | 18.43 ns (as v1) | 18.43 ns |
-| packet buffer | 7.45 ns | 6.65 ns |
-| DMA | 42.01 ns | 54.48 ns |
-| registers | 13.16 ns (as v1) | 13.16 ns |
+| block | v3 | v2 | v1 |
+|---|---|---|---|
+| nic_top (whole design) | 9.12 ns | 19.15 ns | 19.75 ns |
+| parser | 9.00 ns | 20.28 ns (as v1) | 20.28 ns |
+| UDP checksum | 14.64 ns | 31.95 ns (as v1) | 31.95 ns |
+| flow table | 17.47 ns | 17.47 ns (as v1) | 17.47 ns |
+| accelerator port | 9.34 ns | 18.43 ns (as v1) | 18.43 ns |
+| packet buffer | 7.45 ns | 7.45 ns | 6.65 ns |
+| DMA | 42.70 ns | 42.01 ns | 54.48 ns |
+| registers | 12.82 ns | 13.16 ns (as v1) | 13.16 ns |
 <!-- /report:blocks_sky130 -->
 
 Critical paths, ASAP7 typical:
@@ -222,19 +223,19 @@ Critical paths, ASAP7 typical:
 <!-- report:paths -->
 | block | ns | critical path | synthesized in |
 |---|---|---|---|
-| nic_top (whole design) | 2.83 | `s_axis_rx_tvalid` to `u_rx_parser.ip_ok_q`, 69 cells | v2 |
-| parser | 2.63 | `s_tvalid_i` to `st_q`, 61 cells | v1 |
-| UDP checksum | 4.35 | `beat_i[3]` to `udp_csum_ok_o`, 101 cells | v1 |
-| flow table | 2.77 | `tbl_idx_i[2]` to `tbl_rdata_o[21]`, 10 cells | v1 |
-| accelerator port | 2.77 | `cyc_i[0]` to `lat_o[11]`, 13 cells | v1 |
-| packet buffer | 0.99 | `u_meta_fifo.rd_ptr_q` to `meta_o[13]`, 12 cells | v2 |
-| DMA | 5.27 | `cpl_tail_i[0]` to `meta_ready_o`, 29 cells | v2 |
-| registers | 1.71 | `slow_lat_i[13]` to `u_slow_hist.bins_q`, 43 cells | v1 |
+| nic_top (whole design) | 1.53 | `s_axis_rx_tdata[47]` to `u_rx_parser.ip_ok_q`, 37 cells | v3 |
+| parser | 1.54 | `s_tdata_i[47]` to `ip_ok_q`, 31 cells | v3 |
+| UDP checksum | 2.43 | `beat_i[0]` to `udp_csum_ok_o`, 51 cells | v3 |
+| flow table | 2.77 | `tbl_idx_i[2]` to `tbl_rdata_o[21]`, 10 cells | v3 |
+| accelerator port | 1.43 | `beat_i[0]` to `u_realigner.out_first_o`, 32 cells | v3 |
+| packet buffer | 0.99 | `u_meta_fifo.rd_ptr_q` to `meta_o[13]`, 12 cells | v3 |
+| DMA | 6.17 | `desc_tail_i[17]` to `meta_ready_o`, 28 cells | v3 |
+| registers | 1.74 | `slow_lat_i[13]` to `u_slow_hist.bins_q`, 44 cells | v3 |
 <!-- /report:paths -->
 
 The `dma_top` number on its own is not a real path. In v1 the block
-passes the cycle counter through a subtraction to a latency output; in v2
-its worst path runs from the completion tail input to the packet buffer's
+passes the cycle counter through a subtraction to a latency output; from
+v2 on its worst path runs from a ring tail input to the packet buffer's
 ready output. As a block both ends are charged the 40% budgets. Inside
 `nic_top` both ends are flops, and `nic_top` is the number to go by.
 

@@ -4,17 +4,17 @@ cocotb on Verilator, with assertions compiled in. The numbers below are
 from the last full run and are filled in by `scripts/report.py`.
 
 <!-- report:verification -->
-|  | v2 | v1 |
-|---|---|---|
-| test files | 13 | 13 |
-| tests | 86 | 81 |
-| failing | 0 | 0 |
-| coverage bins hit | 84 | 84 |
-| coverage bins | 90 | 90 |
-| frames in the soak runs | 104,000 | 104,000 |
-| cycles in the soak runs | 10,747,982 | 10,873,656 |
-| mutations | 25 | 23 |
-| mutations killed | 25 | 23 |
+|  | v3 | v2 | v1 |
+|---|---|---|---|
+| test files | 13 | 13 | 13 |
+| tests | 86 | 86 | 81 |
+| failing | 0 | 0 | 0 |
+| coverage bins hit | 84 | 84 | 84 |
+| coverage bins | 90 | 90 | 90 |
+| frames in the soak runs | 104,000 | 104,000 | 104,000 |
+| cycles in the soak runs | 10,747,634 | 10,747,982 | 10,873,656 |
+| mutations | 25 | 25 | 23 |
+| mutations killed | 25 | 25 | 23 |
 <!-- /report:verification -->
 
 ## How a frame is checked
@@ -132,7 +132,7 @@ to fail. A mutation that survives is a hole in the tests.
 | `parser-ihl-ignored` | parser | The UDP header starts after the IP options. Assuming a 20-byte header reads the ports out of the options. | `test_vlan_and_every_ihl` | killed |
 | `parser-oversize-off-by-one` | parser | A frame of exactly MAX_LEN bytes is legal. | `test_giants` | killed |
 | `csum-no-udp-length` | checksum | The pseudo-header includes the UDP length. | `test_random_good_and_bad` | killed |
-| `csum-accepts-zero-sum` | checksum | A correct datagram sums to 0xFFFF. Accepting 0 as well lets errors through. | `test_single_bit_errors` | killed |
+| `csum-compare-misses-a-bit` | checksum | Every bit of the sum takes part in the final compare. Leaving one out lets single-bit errors through. | `test_single_bit_errors` | killed |
 | `realign-no-flush` | realigner | The bytes left in the residue register after the last input beat need a beat of their own. | `test_every_offset_and_length` | killed |
 | `steer-highest-index-wins` | flow table | When two entries match, the lower index wins. | `test_lowest_index_wins` | killed |
 | `steer-source-not-compared` | flow table | An entry with match_src set only matches its source address. | `test_source_match` | killed |
@@ -154,7 +154,7 @@ to fail. A mutation that survives is a hole in the tests.
 | `top-fcs-frame-kept` | top | A frame with an FCS error is not delivered unless rx_all is set. | `test_fcs_drop` | killed |
 | `top-zero-csum-flagged-bad` | top | A UDP checksum of zero means none was computed; the fast path must not flag such a packet. | `test_checksums_fast_path` | killed |
 
-Run at v2.
+Run at v3.
 <!-- /report:mutations -->
 
 ## What is not verified
