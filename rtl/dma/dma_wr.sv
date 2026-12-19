@@ -10,9 +10,19 @@
 // data bursts it has queued (issued_o) and the data responses that have come
 // back (acked_o), and the completion logic compares the two.
 //
-// Completion entries. Each is its own two-beat burst with a different AXI
-// ID. They have their own staging queues, so a completion does not wait for
-// the packet being collected and the other way round.
+// Completion entries. Two beats each, written with a different AXI ID. Each
+// queue has a staging FIFO for its entries and one staged burst: address,
+// beats so far, and the address an entry must have to join. An entry whose
+// slot follows the staged burst directly in memory joins it, up to 16 beats
+// and not across a 4 KB boundary. So when the limit on open bursts is what
+// holds things up, completions cost one burst for several packets.
+//
+// Launch order. A staged completion burst goes when nothing else wants the
+// slot. Data goes ahead of it otherwise, with two exceptions that make the
+// completion burst urgent: the next entry of its queue cannot join it (it
+// is full, or the ring wrapped, or a page ended), or CPL_PATIENCE data
+// bursts have been launched past it. The second bounds how long a lone
+// completion can be held up by another queue's traffic.
 //
 // AW after data. A burst's beats are collected first and its address is
 // queued only when the last of them is there. A burst is then launched as a
@@ -23,7 +33,7 @@
 // which source each launched burst came from.
 //
 // At most max_outstanding_i bursts are in flight, launched and not yet
-// answered on B. Completions are launched ahead of data.
+// answered on B.
 //
 // Latency: a beat reaches W 2 cycles after the burst's last beat was read
 // from the packet buffer, if the outstanding limit allows.
@@ -34,7 +44,10 @@
 
 module dma_wr
   import nic_pkg::*;
-(
+#(
+  parameter int unsigned NUM_Q = nic_pkg::DEF_NUM_Q,
+  localparam int unsigned QI_W = (NUM_Q > 1) ? $clog2(NUM_Q) : 1
+) (
   input  logic                    clk,
   input  logic                    rst_n,
 
@@ -60,7 +73,10 @@ module dma_wr
   output logic                    cpl_ready_o,
   input  logic [ADDR_W-1:0]       cpl_addr_i,
   input  logic [127:0]            cpl_data_i,
+  input  logic [QI_W-1:0]         cpl_q_i,
   output logic                    cpl_b_stb_o,
+  output logic [QI_W-1:0]         cpl_b_q_o,
+  output logic [3:0]              cpl_b_cnt_o,   // entries that response covers
 
   // AXI4 write channels
   output logic                    awvalid_o,
@@ -84,7 +100,9 @@ module dma_wr
 
   localparam int unsigned W_DEPTH   = 2 * BURST_BEATS;
   localparam int unsigned AW_DEPTH  = 4;
-  localparam int unsigned CW_DEPTH  = 4;    // completion beats: two entries
+  localparam int unsigned CW_DEPTH  = BURST_BEATS;   // completion beats per queue
+  localparam int unsigned CPL_PATIENCE = 8;
+  localparam int unsigned BCNT_DEPTH = 16;  // completion bursts with no B yet
   localparam int unsigned ORD_DEPTH = 16;   // launched bursts with W beats still to go
   localparam int unsigned BL_W      = $clog2(BURST_BEATS + 1);
 
@@ -103,8 +121,14 @@ module dma_wr
 
   typedef struct packed {
     logic                is_cpl;
+    logic [QI_W-1:0]     q;
     logic [BL_W-1:0]     beats;
   } ord_t;
+
+  typedef struct packed {
+    logic [QI_W-1:0]     q;
+    logic [3:0]          cnt;
+  } bcnt_t;
 
   state_e             state_q;
   logic [ADDR_W-1:0]  addr_q;        // address of the next beat
@@ -177,57 +201,91 @@ module dma_wr
     .full_o     ()
   );
 
-  // completion entries: one beat per cycle into their own W queue, the
-  // address with the second beat
-  logic               cbeat_q;       // 0: low half next, 1: high half next
-  logic               cw_wr_valid;
-  logic               cw_wr_ready;
-  logic               cw_rd_valid;
-  logic               cw_rd_ready;
-  logic [DATA_W-1:0]  cw_rd;
-  logic               caw_wr_ready;
-  logic               caw_rd_valid;
-  logic               caw_rd_ready;
-  logic [ADDR_W-1:0]  caw_rd;
-  logic               c_take;
+  // completion entries: one beat per cycle into the queue's own W FIFO
+  logic                          cbeat_q;     // 0: low half next, 1: high half next
+  logic [NUM_Q-1:0]              cw_wr_ready;
+  logic [NUM_Q-1:0]              cw_rd_valid;
+  logic [NUM_Q-1:0]              cw_rd_ready;
+  logic [NUM_Q-1:0][DATA_W-1:0]  cw_rd;
+  logic [NUM_Q-1:0]              cb_valid_q;
+  logic [NUM_Q-1:0][ADDR_W-1:0]  cb_addr_q;
+  logic [NUM_Q-1:0][ADDR_W-1:0]  cb_next_q;
+  logic [NUM_Q-1:0][BL_W-1:0]    cb_beats_q;
+  logic [NUM_Q-1:0][3:0]         cb_wait_q;   // data bursts launched past it
+  logic [NUM_Q-1:0]              cb_urgent;
+  logic                          c_fit;
+  logic                          c_take;
+  logic                          c_entry;     // an entry's second beat is taken
+  logic                          c_blocked;
+  logic                          launch_cpl;
+  logic                          launch_data;
+  logic [QI_W-1:0]               pick;        // queue whose burst is launched
+  bcnt_t                         bcnt_wr;
+  bcnt_t                         bcnt_rd;
 
-  assign c_take      = cpl_valid_i && cw_wr_ready && caw_wr_ready;
-  assign cw_wr_valid = c_take;
-  assign cpl_ready_o = c_take && cbeat_q;
+  // joins the staged burst: next slot in memory, burst not full, and the
+  // slot does not start a new 4 KB page
+  assign c_fit     = (cpl_addr_i == cb_next_q[cpl_q_i]) && (cpl_addr_i[11:0] != 12'd0) &&
+                     (cb_beats_q[cpl_q_i] != BL_W'(BURST_BEATS));
+  assign c_blocked = cpl_valid_i && cb_valid_q[cpl_q_i] && !c_fit;
+  assign c_take    = cpl_valid_i && cw_wr_ready[cpl_q_i] && (!cb_valid_q[cpl_q_i] || c_fit);
+  assign c_entry   = c_take && cbeat_q;
+  assign cpl_ready_o = c_entry;
+
+  for (genvar gq = 0; gq < int'(NUM_Q); gq++) begin : gen_cw
+    fifo #(
+      .WIDTH (DATA_W),
+      .DEPTH (CW_DEPTH)
+    ) u_cw_fifo (
+      .clk        (clk),
+      .rst_n      (rst_n),
+      .wr_valid_i (c_take && (32'(cpl_q_i) == gq)),
+      .wr_ready_o (cw_wr_ready[gq]),
+      .wr_data_i  (cbeat_q ? cpl_data_i[127:64] : cpl_data_i[63:0]),
+      .rd_valid_o (cw_rd_valid[gq]),
+      .rd_ready_i (cw_rd_ready[gq]),
+      .rd_data_o  (cw_rd[gq]),
+      .count_o    (),
+      .empty_o    (),
+      .full_o     ()
+    );
+
+    assign cb_urgent[gq] = cb_valid_q[gq] &&
+                           ((c_blocked && (32'(cpl_q_i) == gq)) ||
+                            (cb_wait_q[gq] == 4'(CPL_PATIENCE)));
+  end
+
+  // which queue's burst: an urgent one first, lowest index
+  always_comb begin
+    pick = '0;
+    for (int i = int'(NUM_Q) - 1; i >= 0; i--) begin
+      if (cb_valid_q[i] && ((cb_urgent == '0) || cb_urgent[i])) pick = QI_W'(i);
+    end
+  end
+
+  // completion bursts waiting for their response: queue and entries
+  assign bcnt_wr.q   = pick;
+  assign bcnt_wr.cnt = 4'(cb_beats_q[pick] >> 1);
 
   fifo #(
-    .WIDTH (DATA_W),
-    .DEPTH (CW_DEPTH)
-  ) u_cw_fifo (
+    .WIDTH ($bits(bcnt_t)),
+    .DEPTH (BCNT_DEPTH)
+  ) u_bcnt_fifo (
     .clk        (clk),
     .rst_n      (rst_n),
-    .wr_valid_i (cw_wr_valid),
-    .wr_ready_o (cw_wr_ready),
-    .wr_data_i  (cbeat_q ? cpl_data_i[127:64] : cpl_data_i[63:0]),
-    .rd_valid_o (cw_rd_valid),
-    .rd_ready_i (cw_rd_ready),
-    .rd_data_o  (cw_rd),
+    .wr_valid_i (launch_cpl),
+    .wr_ready_o (),
+    .wr_data_i  (bcnt_wr),
+    .rd_valid_o (),
+    .rd_ready_i (cpl_b_stb_o),
+    .rd_data_o  (bcnt_rd),
     .count_o    (),
     .empty_o    (),
     .full_o     ()
   );
 
-  fifo #(
-    .WIDTH (ADDR_W),
-    .DEPTH (CW_DEPTH / 2)
-  ) u_caw_fifo (
-    .clk        (clk),
-    .rst_n      (rst_n),
-    .wr_valid_i (c_take && cbeat_q),
-    .wr_ready_o (caw_wr_ready),
-    .wr_data_i  (cpl_addr_i),
-    .rd_valid_o (caw_rd_valid),
-    .rd_ready_i (caw_rd_ready),
-    .rd_data_o  (caw_rd),
-    .count_o    (),
-    .empty_o    (),
-    .full_o     ()
-  );
+  assign cpl_b_q_o   = bcnt_rd.q;
+  assign cpl_b_cnt_o = bcnt_rd.cnt;
 
   // ---- collect ----
   logic              burst_beat;   // a packet beat goes into the W FIFO
@@ -272,7 +330,6 @@ module dma_wr
   logic              aw_cpl_q;
   logic              may_launch;
   logic              launch;
-  logic              launch_cpl;
   logic              w_fire;
   logic              b_fire;
   logic              ord_wr_ready;
@@ -285,13 +342,15 @@ module dma_wr
   assign limit      = (max_outstanding_i == 4'd0) ? 4'd1 : max_outstanding_i;
   assign may_launch = (!aw_valid_q || awready_i) && (outstanding_q < {1'b0, limit}) &&
                       ord_wr_ready;
-  assign launch_cpl = may_launch && caw_rd_valid;
-  assign launch     = may_launch && (caw_rd_valid || aw_rd_valid);
-  assign caw_rd_ready = launch_cpl;
-  assign aw_rd_ready  = launch && !launch_cpl;
+  assign launch_cpl  = may_launch && ((cb_urgent != '0) ||
+                                      (!aw_rd_valid && (cb_valid_q != '0)));
+  assign launch_data = may_launch && aw_rd_valid && !launch_cpl;
+  assign launch      = launch_cpl || launch_data;
+  assign aw_rd_ready = launch_data;
 
   assign ord_wr.is_cpl = launch_cpl;
-  assign ord_wr.beats  = launch_cpl ? BL_W'(2) : aw_rd.beats;
+  assign ord_wr.q      = pick;
+  assign ord_wr.beats  = launch_cpl ? cb_beats_q[pick] : aw_rd.beats;
 
   fifo #(
     .WIDTH ($bits(ord_t)),
@@ -317,13 +376,17 @@ module dma_wr
 
   // W follows the launch order
   assign w_last_beat = (wcnt_q + BL_W'(1)) == ord_rd.beats;
-  assign wvalid_o    = ord_rd_valid && (ord_rd.is_cpl ? cw_rd_valid : w_rd_valid);
-  assign wdata_o     = ord_rd.is_cpl ? cw_rd : w_rd.data;
+  assign wvalid_o    = ord_rd_valid && (ord_rd.is_cpl ? cw_rd_valid[ord_rd.q] : w_rd_valid);
+  assign wdata_o     = ord_rd.is_cpl ? cw_rd[ord_rd.q] : w_rd.data;
   assign wstrb_o     = ord_rd.is_cpl ? '1 : w_rd.strb;
   assign wlast_o     = ord_rd.is_cpl ? w_last_beat : w_rd.last;
   assign w_fire      = wvalid_o && wready_i;
   assign w_rd_ready  = wready_i && ord_rd_valid && !ord_rd.is_cpl;
-  assign cw_rd_ready = wready_i && ord_rd_valid && ord_rd.is_cpl;
+  always_comb begin
+    for (int unsigned i = 0; i < NUM_Q; i++) begin
+      cw_rd_ready[i] = wready_i && ord_rd_valid && ord_rd.is_cpl && (32'(ord_rd.q) == i);
+    end
+  end
 
   assign bready_o    = 1'b1;
   assign b_fire      = bvalid_i;
@@ -343,6 +406,11 @@ module dma_wr
       issued_q      <= '0;
       acked_q       <= '0;
       cbeat_q       <= 1'b0;
+      cb_valid_q    <= '0;
+      cb_addr_q     <= '0;
+      cb_next_q     <= '0;
+      cb_beats_q    <= '0;
+      cb_wait_q     <= '0;
       outstanding_q <= '0;
       aw_valid_q    <= 1'b0;
       aw_addr_q     <= '0;
@@ -387,11 +455,33 @@ module dma_wr
 
       if (c_take) cbeat_q <= !cbeat_q;
 
+      // ---- staged completion bursts ----
+      for (int unsigned i = 0; i < NUM_Q; i++) begin
+        if (launch_cpl && (32'(pick) == i)) begin
+          cb_valid_q[i] <= 1'b0;
+        end else if (launch_data && cb_valid_q[i] && (cb_wait_q[i] != 4'(CPL_PATIENCE))) begin
+          cb_wait_q[i] <= cb_wait_q[i] + 4'd1;
+        end
+        if (c_entry && (32'(cpl_q_i) == i)) begin
+          if (cb_valid_q[i] && !(launch_cpl && (32'(pick) == i))) begin
+            cb_beats_q[i] <= cb_beats_q[i] + BL_W'(2);
+            cb_next_q[i]  <= cb_next_q[i] + ADDR_W'(16);
+          end else begin
+            // nothing staged, or what was staged leaves this cycle
+            cb_valid_q[i] <= 1'b1;
+            cb_addr_q[i]  <= cpl_addr_i;
+            cb_next_q[i]  <= cpl_addr_i + ADDR_W'(16);
+            cb_beats_q[i] <= BL_W'(2);
+            cb_wait_q[i]  <= '0;
+          end
+        end
+      end
+
       // ---- AW register ----
       if (awready_i) aw_valid_q <= 1'b0;
       if (launch) begin
         aw_valid_q <= 1'b1;
-        aw_addr_q  <= launch_cpl ? caw_rd : aw_rd.addr;
+        aw_addr_q  <= launch_cpl ? cb_addr_q[pick] : aw_rd.addr;
         aw_beats_q <= ord_wr.beats;
         aw_cpl_q   <= launch_cpl;
       end
@@ -445,6 +535,25 @@ module dma_wr
   a_w_no_gap : assert property (@(posedge clk) disable iff (!rst_n)
     ord_rd_valid |-> wvalid_o)
     else $error("dma_wr: launched burst has no W beat ready");
+
+  a_bcnt : assert property (@(posedge clk) disable iff (!rst_n)
+    (!cpl_b_stb_o || (u_bcnt_fifo.rd_valid_o && (cpl_b_cnt_o != 4'd0))) &&
+    (!launch_cpl || (u_bcnt_fifo.wr_ready_o && cb_valid_q[pick])))
+    else $error("dma_wr: completion burst bookkeeping out of step");
+
+  for (genvar gq = 0; gq < int'(NUM_Q); gq++) begin : gen_sva
+    // an entry is two whole beats in the staged burst or none
+    a_cpl_whole : assert property (@(posedge clk) disable iff (!rst_n)
+      cb_valid_q[gq] |-> ((cb_beats_q[gq] >= BL_W'(2)) && !cb_beats_q[gq][0] &&
+                          (cb_beats_q[gq] <= BL_W'(BURST_BEATS))))
+      else $error("dma_wr: staged completion burst has a bad length");
+
+    // a staged burst is not passed by more data bursts than the patience
+    // allows: once urgent, the next launch is a completion burst
+    a_cpl_patience : assert property (@(posedge clk) disable iff (!rst_n)
+      (cb_urgent[gq] && launch) |-> launch_cpl)
+      else $error("dma_wr: data launched past an urgent completion burst");
+  end
 
   a_acked_le_issued : assert property (@(posedge clk) disable iff (!rst_n)
     SEQ_W'(issued_q - acked_q) < SEQ_W'(1 << (SEQ_W - 1)))

@@ -48,7 +48,8 @@
 module cpl_wr
   import nic_pkg::*;
 #(
-  parameter int unsigned NUM_Q = nic_pkg::DEF_NUM_Q
+  parameter int unsigned NUM_Q = nic_pkg::DEF_NUM_Q,
+  localparam int unsigned QI_W = (NUM_Q > 1) ? $clog2(NUM_Q) : 1
 ) (
   input  logic                          clk,
   input  logic                          rst_n,
@@ -76,22 +77,23 @@ module cpl_wr
   output logic                          cpl_valid_o,
   input  logic                          cpl_ready_i,
   output logic [ADDR_W-1:0]             cpl_addr_o,
+  output logic [QI_W-1:0]               cpl_q_o,
   output logic [127:0]                  cpl_data_o,
   input  logic                          cpl_b_stb_i,
+  input  logic [QI_W-1:0]               cpl_b_q_i,    // queue of the answered burst
+  input  logic [3:0]                    cpl_b_cnt_i,  // entries it covers
 
   // the entry is in memory
   output logic [NUM_Q-1:0]              done_stb_o,
+  output logic                          done_o,       // any queue
   output logic [LEN_W-1:0]              done_len_o,
   output logic [TS_W-1:0]               done_ts_o,
   output logic                          done_trunc_o
 );
 
-  localparam int unsigned QI_W = (NUM_Q > 1) ? $clog2(NUM_Q) : 1;
-
   typedef struct packed {
     logic                 trunc;
     logic [LEN_W-1:0]     len;
-    logic [QID_W-1:0]     qid;
     logic [TS_W-1:0]      ts;
   } ret_t;
 
@@ -125,35 +127,45 @@ module cpl_wr
   assign rec_room_o = !rec_full;
 
   // ---- entries issued, waiting for their own response ----
-  logic  ret_wr_ready;
-  logic  ret_rd_valid;
-  ret_t  ret_wr;
-  ret_t  ret;
+  // One FIFO per queue: completion bursts of different queues are launched
+  // in whatever order suits the write engine, so only the order within a
+  // queue is known.
+  logic [NUM_Q-1:0]  ret_wr_ready;
+  logic [NUM_Q-1:0]  ret_rd_valid;
+  logic [NUM_Q-1:0]  ret_pop;
+  ret_t              ret_wr;
+  ret_t [NUM_Q-1:0]  ret_all;
+  ret_t              ret;
+  logic              retire;
+  logic [QI_W-1:0]   rq;
+  logic [QI_W-1:0]   q;            // queue of the record at the head
 
-  fifo #(
-    .WIDTH ($bits(ret_t)),
-    .DEPTH (DMA_REC_DEPTH)
-  ) u_ret_fifo (
-    .clk        (clk),
-    .rst_n      (rst_n),
-    .wr_valid_i (rec_rd_ready),
-    .wr_ready_o (ret_wr_ready),
-    .wr_data_i  (ret_wr),
-    .rd_valid_o (ret_rd_valid),
-    .rd_ready_i (cpl_b_stb_i),
-    .rd_data_o  (ret),
-    .count_o    (),
-    .empty_o    (),
-    .full_o     ()
-  );
+  for (genvar gq = 0; gq < int'(NUM_Q); gq++) begin : gen_ret
+    fifo #(
+      .WIDTH ($bits(ret_t)),
+      .DEPTH (DMA_REC_DEPTH)
+    ) u_ret_fifo (
+      .clk        (clk),
+      .rst_n      (rst_n),
+      .wr_valid_i (rec_rd_ready && (32'(q) == gq)),
+      .wr_ready_o (ret_wr_ready[gq]),
+      .wr_data_i  (ret_wr),
+      .rd_valid_o (ret_rd_valid[gq]),
+      .rd_ready_i (ret_pop[gq]),
+      .rd_data_o  (ret_all[gq]),
+      .count_o    (),
+      .empty_o    (),
+      .full_o     ()
+    );
+    assign ret_pop[gq] = retire && (32'(rq) == gq);
+  end
+  assign ret = ret_all[rq];
 
   assign ret_wr.trunc = rec.trunc;
   assign ret_wr.len   = rec.len;
-  assign ret_wr.qid   = rec.qid;
   assign ret_wr.ts    = rec.ts;
 
   // ---- prepare: record and slot address into the entry register ----
-  logic [QI_W-1:0]   q;
   logic [PTR_W-1:0]  idx_mask;
   logic              at_end;
   logic              phase;
@@ -165,6 +177,7 @@ module cpl_wr
   rec_t                         ent_q;
   logic [ADDR_W-1:0]            ent_addr_q;
   logic                         ent_phase_q;
+  logic [QI_W-1:0]              ent_qi_q;
 
   // responses of one ID are in order: once as many data bursts have been
   // answered as were queued up to the end of this packet, all of its data
@@ -177,11 +190,12 @@ module cpl_wr
   assign phase    = !wr_q[q][size_i[q]];
 
   // the entry register is free, or is being handed over this cycle
-  assign load         = rec_rd_valid && ret_wr_ready && (!ent_valid_q || cpl_ready_i);
+  assign load         = rec_rd_valid && ret_wr_ready[q] && (!ent_valid_q || cpl_ready_i);
   assign rec_rd_ready = load;
 
   assign cpl_valid_o = ent_valid_q && data_landed;
   assign cpl_addr_o  = ent_addr_q;
+  assign cpl_q_o     = ent_qi_q;
 
   always_comb begin
     cpl_data_o               = '0;
@@ -196,12 +210,26 @@ module cpl_wr
   end
 
   // ---- retire ----
-  logic [QI_W-1:0] rq;
-  assign rq = (32'(ret.qid) < NUM_Q) ? QI_W'(ret.qid) : '0;
+  // One write response can cover several entries. Each queue counts the
+  // entries it is owed and they are retired one per cycle, lowest queue
+  // first.
+  logic [NUM_Q-1:0][4:0] owed_q;
+
+  always_comb begin
+    rq     = '0;
+    retire = 1'b0;
+    for (int i = int'(NUM_Q) - 1; i >= 0; i--) begin
+      if (owed_q[i] != '0) begin
+        rq     = QI_W'(i);
+        retire = 1'b1;
+      end
+    end
+  end
+  assign done_o = retire;
 
   always_comb begin
     for (int unsigned i = 0; i < NUM_Q; i++) begin
-      done_stb_o[i] = cpl_b_stb_i && (32'(rq) == i);
+      done_stb_o[i] = retire && (32'(rq) == i);
     end
   end
   assign done_len_o   = ret.len;
@@ -225,12 +253,21 @@ module cpl_wr
       ent_q       <= '0;
       ent_addr_q  <= '0;
       ent_phase_q <= 1'b0;
+      ent_qi_q    <= '0;
+      owed_q      <= '0;
     end else begin
+      for (int unsigned i = 0; i < NUM_Q; i++) begin
+        owed_q[i] <= owed_q[i]
+                     + ((cpl_b_stb_i && (32'(cpl_b_q_i) == i)) ? 5'(cpl_b_cnt_i) : 5'd0)
+                     - 5'(done_stb_o[i]);
+      end
+
       if (cpl_valid_o && cpl_ready_i) ent_valid_q <= 1'b0;
       if (load) begin
         ent_valid_q <= 1'b1;
         ent_q       <= rec;
         ent_addr_q  <= slot_addr_q[q];
+        ent_qi_q    <= q;
         ent_phase_q <= phase;
       end
 
@@ -255,7 +292,7 @@ module cpl_wr
 
 `ifndef SYNTHESIS
   a_b_expected : assert property (@(posedge clk) disable iff (!rst_n)
-    cpl_b_stb_i |-> ret_rd_valid)
+    retire |-> ret_rd_valid[rq])
     else $error("cpl_wr: completion response with no entry outstanding");
 
   a_entry_stable : assert property (@(posedge clk) disable iff (!rst_n)
