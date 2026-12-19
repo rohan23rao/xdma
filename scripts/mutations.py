@@ -170,12 +170,13 @@ MUTATIONS = [
         case="test_completions_share_bursts",
     ),
     dict(
-        name="cpl-burst-too-long",
+        name="cpl-joins-wrong-slot",
         area="write engine",
         file=DMAWR,
-        why="A shared completion burst stops at 16 beats.",
-        find="                     (cb_beats_q[cpl_q_i] != BL_W'(BURST_BEATS));",
-        replace="                     (cb_beats_q[cpl_q_i] != BL_W'(BURST_BEATS + 2));",
+        why="An entry joins the staged burst only if its slot is the next "
+            "one in memory. At the ring's wrap it is not.",
+        find="  assign c_fit     = (cpl_addr_i == cb_next_q[cpl_q_i]) && (cpl_addr_i[11:0] != 12'd0) &&",
+        replace="  assign c_fit     = (cpl_addr_i[11:0] != 12'd0) &&",
         test="tests/test_dma.py",
         case="test_completions_share_bursts",
     ),
