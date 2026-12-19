@@ -9,7 +9,7 @@ write. Nothing is typed in.
 <!-- report:commits -->
 | version | commit |
 |---|---|
-| v4 | not tagged yet |
+| v4 | `63f66cb962` |
 | v3 | `73b62949fb` |
 | v2 | `ba518bafb7` |
 | v1 | `311fff382a` |
