@@ -26,15 +26,16 @@ is done.
 - v2 measured, written up and tagged: descriptor read-ahead, overlapped
   packets, two-port packet buffer. 25 mutations, all killed.
 
+- v3 measured, written up and tagged: carry-save checksums and three
+  register stages, 2.83 to 1.53 ns.
+
 ## Open
 
-- v3: clock period. Carry-save checksums and three register stages are
-  written and pass the tests in a second worktree; a first synthesis of
-  the whole design gives 1.53 ns against 2.83. Not measured or merged yet.
-- v4: the limit on open write bursts (see the README's "what limits it
-  now").
-- `docs/img/rx_parser.png` comes with v3.
-- Tags `v1` and `v2` exist only in the local clone: the remote refused tag
+- v4: completion entries that are neighbours in the ring share a write
+  burst, one staged burst per queue. Written in a second worktree, passes
+  the DMA, ring, system and error tests there. Full regression, mutations
+  and measurement still to do.
+- Tags `v1` to `v3` exist only in the local clone: the remote refused tag
   pushes. The commits are in `docs/results.md`; `git tag v1 <commit>`
   recreates them.
 
@@ -54,6 +55,6 @@ is done.
 
 ## Next
 
-1. Finish v3: full regression, mutations, benchmark, synthesis of the
-   touched blocks, write-up, tag.
-2. v4 from the v3 reports.
+1. Finish v4: full regression, mutations, benchmark, synthesis of
+   `dma_top` and `nic_top`, write-up, tag.
+2. Final pass over the docs against the code.
