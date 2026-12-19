@@ -79,8 +79,9 @@ async def setup(dut, *, gap, lat=MEM_LAT, jitter=MEM_JITTER, nq=NUM_Q):
     def on_write(addr, n):
         for q, hq in tb.host.queues.items():
             if hq.cpl_base <= addr < hq.cpl_base + (16 << hq.cpl_log2):
-                # the response is on the bus the cycle after the model issues it
-                cpl_b[q].append(tb.mem.cycle)
+                # the response is on the bus the cycle after the model issues it;
+                # one burst can carry several 16-byte entries
+                cpl_b[q].extend([tb.mem.cycle] * (n // 16))
     tb.mem.on_write = on_write
     tb.cpl_b = cpl_b
     return tb
