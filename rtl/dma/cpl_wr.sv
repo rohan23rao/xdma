@@ -40,8 +40,13 @@
 // or back to the base at the end of the ring, so no address is computed on
 // the way out.
 //
-// Latency: memory write latency + 4 cycles from the last data response to
-// the head update.
+// The write engine may put several entries of a queue into one burst. Its
+// response then names the queue and the number of entries, and they are
+// retired here one per cycle. Entries of different queues can be answered
+// in any order, so each queue has its own list of entries in flight.
+//
+// Latency: memory write latency + 5 cycles from the last data response to
+// the head update, one more cycle per further entry in the same burst.
 // Critical path: record FIFO read -> queue select -> slot address mux ->
 // entry register.
 
