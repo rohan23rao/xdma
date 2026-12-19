@@ -21,7 +21,7 @@ Every frame goes through the parser and the flow table. After that:
 
 The MAC cannot be stalled. Every place a frame can run out of room drops
 the whole frame and counts it: packet buffer full, accelerator FIFO full,
-no descriptor (if the queue is set to drop).
+no descriptor or completion slot (if the queue is set to drop).
 
 ## Stages
 
@@ -98,39 +98,65 @@ pointer. Frames are written before anyone knows whether they will be kept.
 Commit moves the commit pointer past the frame; rollback moves the write
 pointer back. The read side never sees past the commit pointer.
 
-The memory has one port. A write takes it whenever a beat arrives; reads
-use the other cycles and go through a small output FIFO.
+The memory has a write port and a read port (`sram_1r1w`), so the DMA
+reads while frames arrive. The two ports never use the same address in the
+same cycle: the read pointer stays behind the commit pointer and the write
+pointer is at or ahead of it. An assertion checks that. Words read go
+through a small output FIFO.
 
 - Latency: a frame is readable 1 cycle after its last beat, first word out
   2 cycles later.
-- Critical path: pointers, full compare, write enable and address mux.
+- Critical path: pointers, full compare, write enable.
 
 ## DMA (`rtl/dma/`)
 
+![dma](img/dma.png)
+
+Three engines run side by side. Each has its own AXI traffic and none
+waits for another except where the ordering rule says so.
+
+**Descriptor fetch** (`desc_fetch.sv`). Each queue has a 16-entry FIFO of
+descriptors. When a queue's ring holds descriptors that have not been read
+and the FIFO has room, one read burst brings in up to eight: not past the
+end of the ring, not across a 4 KB boundary. One burst is in flight at a
+time and the queues take turns. The hardware head counts descriptors read,
+so it can be up to 16 ahead of descriptors used.
+
+**Write engine** (`dma_wr.sv`). A packet starts when its queue has a
+descriptor in the FIFO, a free completion slot and room for one more
+packet record. It writes min(frame length, buffer length) bytes in bursts
+of up to 16 beats, split at 4 KB boundaries. A burst's address is issued
+only when all of its data is ready, and AW and the first W beat are raised
+together. The engine never holds AW waiting for data and W never waits for
+AWREADY. When the packet's last beat has left the packet buffer the next
+packet starts in the next cycle. Nothing waits for write responses here;
+`AXI_LIMIT` bounds how many bursts are open.
+
+**Completion writer** (`cpl_wr.sv`). Finished packets queue here as
+records, in order. Each record carries the number of the packet's last
+data burst. Data bursts share one AXI ID, so their responses come back in
+order and a counter of responses is enough: the record at the head is
+released when the counter has reached its burst. Then its completion entry
+is written (2 beats, a different AXI ID), and the completion head moves
+when that write's response is back.
+
 ![rings](img/rings.png)
 
-One packet at a time:
+That release condition is the ordering rule. Software reads the buffer as
+soon as it sees the completion entry, so the data has to be in memory
+first, and on AXI the only proof of that is the B response. W beats that
+an interconnect has accepted may still be queued inside it. Completions
+are issued in packet order.
 
-1. the head packet's queue needs a descriptor and a free completion slot
-2. read the descriptor (AXI read, 2 beats)
-3. write min(frame length, buffer length) bytes in bursts of up to 16
-   beats, split at 4 KB boundaries
-4. wait for every write response
-5. write the completion entry (2 beats, different AXI ID)
-6. wait for its response, then move the completion head
+A queue with nothing in its FIFO stalls the path until a descriptor
+arrives. With drop enabled for the queue the packet is dropped instead,
+but only when there is no descriptor anywhere: FIFO empty, ring empty and
+no read in flight.
 
-Step 4 is the ordering rule. Software reads the buffer as soon as it sees
-the completion entry, so the data has to be in memory first, and on AXI
-the only proof of that is the B response. W beats that an interconnect has
-accepted may still be queued inside it.
-
-A burst's address is issued only when all of its data is ready, and AW and
-the first W beat are raised together. The engine never holds AW waiting
-for data and W never waits for AWREADY.
-
-- Latency: three memory round trips per packet.
-- Critical path: address, beats to the 4 KB boundary, min of three, burst
-  length.
+- Latency: a 64-byte frame has its completion in memory two memory round
+  trips after it reaches the head of the packet buffer (data, then
+  completion). The descriptor read is off the packet's path.
+- Critical path: completion ring index, mask, 64-bit address add.
 
 ## Registers (`rtl/csr/`)
 

@@ -4,17 +4,17 @@ cocotb on Verilator, with assertions compiled in. The numbers below are
 from the last full run and are filled in by `scripts/report.py`.
 
 <!-- report:verification -->
-|  | v1 |
-|---|---|
-| test files | 13 |
-| tests | 81 |
-| failing | 0 |
-| coverage bins hit | 84 |
-| coverage bins | 90 |
-| frames in the soak runs | 104,000 |
-| cycles in the soak runs | 10,873,656 |
-| mutations | 23 |
-| mutations killed | 23 |
+|  | v2 | v1 |
+|---|---|---|
+| test files | 13 | 13 |
+| tests | 86 | 81 |
+| failing | 0 | 0 |
+| coverage bins hit | 84 | 84 |
+| coverage bins | 90 | 90 |
+| frames in the soak runs | 104,000 | 104,000 |
+| cycles in the soak runs | 10,747,982 | 10,873,656 |
+| mutations | 25 | 23 |
+| mutations killed | 25 | 23 |
 <!-- /report:verification -->
 
 ## How a frame is checked
@@ -51,7 +51,7 @@ the phase bit alone and gives buffers back, with settable laziness.
 
 | file | what it covers |
 |---|---|
-| `test_unit_fifo`, `test_unit_sram_1rw` | library cells: order, flags, port contract |
+| `test_unit_fifo`, `test_unit_sram_1r1w` | library cells: order, flags, port contract |
 | `test_parser` | every header variant against the model: tag, every header length, non-IP, non-UDP, fragments, runts, back-to-back frames |
 | `test_unit_csum` | IP and UDP checksums against a Python reference: random data, every single-bit error, odd lengths, padding, the 0xFFFF and zero cases |
 | `test_unit_realigner` | every start lane with every length from 1 to 64 bytes, then random packets back to back |
@@ -59,8 +59,8 @@ the phase bit alone and gives buffers back, with settable laziness.
 | `test_unit_pkt_buffer` | commit and rollback, full buffer drops whole frames, random verdicts and read stalls |
 | `test_unit_irq_coalesce` | a cycle-exact model plus one directed test per rule |
 | `test_system` | random traffic paced and at wire rate, accelerator backpressure, flow table updates under traffic, receive disable |
-| `test_dma` | 4 KB splits with the crossings predicted, the outstanding limit, completion after data, slow and fast slaves, beats per packet |
-| `test_rings` | two-entry rings wrapping hundreds of times, unequal ring sizes, a slow host, descriptors running out, full completion ring, drop mode, truncation, interrupts, reprogramming a queue |
+| `test_dma` | 4 KB splits with the crossings predicted, the outstanding limit, completion after data with packets overlapped, slow and fast slaves, descriptor read-ahead bounded |
+| `test_rings` | two-entry rings wrapping hundreds of times, unequal ring sizes, a slow host, descriptors running out, a descriptor ring across a 4 KB boundary, full completion ring, drop mode, truncation, interrupts, reprogramming a queue |
 | `test_errors` | FCS errors, bad checksums, single-bit errors, giants, runts, lying length fields, all of it at wire rate |
 | `test_stress` | coverage closure, then four soak seeds |
 
@@ -114,6 +114,8 @@ The ones that carry the design's promises:
 - `a_no_4k`, `a_len`, `a_wlast`, `a_outstanding`: the AXI burst rules.
 - `a_read_committed`: the packet buffer never reads past the commit
   pointer, so a dropped frame can not leak.
+- `a_ports_apart`: the packet buffer's two ports never use the same
+  address in the same cycle.
 - `a_conserve`: the realigner puts out exactly the bytes it took in.
 
 ## Mutations
@@ -140,17 +142,19 @@ to fail. A mutation that survives is a hole in the tests.
 | `dma-no-4k-split` | write engine | An AXI burst may not cross a 4 KB boundary. | `test_4k_split` | killed |
 | `dma-limit-ignored` | write engine | No more than AXI_LIMIT bursts may be in flight. | `test_outstanding_limit` | killed |
 | `dma-wlast-early` | write engine | WLAST belongs on the last beat of the burst. | `test_beats_per_packet` | killed |
-| `dma-completion-before-data` | sequencer | The completion may only be issued once every data burst has its write response. | `test_completion_after_data` | killed |
+| `dma-completion-before-data` | completion ring | The completion may only be issued once every data burst has its write response. | `test_completion_after_data` | killed |
 | `dma-no-truncation` | sequencer | A frame longer than its buffer is cut at buf_len. | `test_truncation` | killed |
 | `dma-drop-en-ignored` | sequencer | With drop_en a queue without descriptors drops instead of holding up the other queue. | `test_drop_en` | killed |
 | `cpl-phase-stuck` | completion ring | The phase bit flips on every pass over the ring; software finds new entries by it. | `test_tiny_rings` | killed |
 | `desc-empty-ring-read` | descriptor ring | head == tail means empty. Reading on anyway hands out stale descriptors. | `test_descriptors_run_out` | killed |
+| `desc-read-crosses-4k` | descriptor ring | A descriptor read burst stops at a 4 KB boundary like any other burst. | `test_desc_ring_crosses_page` | killed |
+| `desc-fifo-overrun` | descriptor ring | Descriptors are only read ahead when the FIFO has room for them. | `test_random_paced` | killed |
 | `irq-count-off-by-one` | interrupts | The interrupt fires when the pending count reaches the threshold, not one later. | `test_count_threshold` | killed |
 | `irq-not-cleared` | interrupts | Writing the consumed index drops the line and restarts the timer. | `test_clear_and_rearm` | killed |
 | `top-fcs-frame-kept` | top | A frame with an FCS error is not delivered unless rx_all is set. | `test_fcs_drop` | killed |
 | `top-zero-csum-flagged-bad` | top | A UDP checksum of zero means none was computed; the fast path must not flag such a packet. | `test_checksums_fast_path` | killed |
 
-Run at v1.
+Run at v2.
 <!-- /report:mutations -->
 
 ## What is not verified
