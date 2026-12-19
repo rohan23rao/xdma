@@ -229,8 +229,8 @@ MUTATIONS = [
             "other burst.",
         find="      if ((PTR_W + 1)'(to_4k) < k)      k = (PTR_W + 1)'(to_4k);",
         replace="      if (1'b0)                         k = (PTR_W + 1)'(to_4k);",
-        test="tests/test_dma.py",
-        case="test_4k_split",
+        test="tests/test_rings.py",
+        case="test_desc_ring_crosses_page",
     ),
     dict(
         name="desc-fifo-overrun",

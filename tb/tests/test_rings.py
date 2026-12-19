@@ -88,6 +88,21 @@ async def test_descriptors_run_out(dut):
 
 
 @cocotb.test()
+async def test_desc_ring_crosses_page(dut):
+    """Descriptor rings that start four entries before a 4 KB boundary. The
+    hardware reads descriptors several at a time and has to stop the first
+    burst at the boundary. The memory model fails any burst that crosses."""
+    tb = await bring_up(dut, flows=FLOWS, rx_kw=dict(gap=PACED),
+                        queues={0: dict(base=0x1_0000_0FC0), 1: dict(base=0x2_0000_0FC0)})
+    rng = random.Random(48)
+    for _ in range(300):
+        tb.send(frame(rng, rng.randrange(2)))
+    await tb.finish(timeout=600000)
+    for q in (0, 1):
+        assert tb.host.queues[q].received > 100
+
+
+@cocotb.test()
 async def test_stall_fills_buffer(dut):
     """Host away, no drop_en: the path waits, the packet buffer fills, whole
     frames are dropped at the input and counted as buffer-full. When the host
