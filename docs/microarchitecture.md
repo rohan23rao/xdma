@@ -150,16 +150,28 @@ records, in order. Each record carries the number of the packet's last
 data burst. Data bursts share one AXI ID, so their responses come back in
 order and a counter of responses is enough: the record at the head is
 released when the counter has reached its burst. Then its completion entry
-is written (2 beats, a different AXI ID), and the completion head moves
-when that write's response is back.
+goes to the write engine (2 beats, a different AXI ID), and the completion
+head moves when that write's response is back.
+
+**Shared completion bursts.** The write engine stages one completion burst
+per queue. An entry whose slot follows the staged burst directly in memory
+joins it, up to eight entries, never across a 4 KB boundary. A staged
+burst is launched when no data burst wants the slot. Otherwise data goes
+first, until the staged burst is in the way of its queue's next entry
+(full, ring wrapped, page ended) or eight data bursts have passed it. So
+when the limit on open bursts is what holds the path up, eight packets
+cost nine bursts instead of sixteen, and when it is not, a completion
+leaves as early as before. One response then retires several entries; the
+head moves one entry per cycle.
 
 ![rings](img/rings.png)
 
 That release condition is the ordering rule. Software reads the buffer as
 soon as it sees the completion entry, so the data has to be in memory
 first, and on AXI the only proof of that is the B response. W beats that
-an interconnect has accepted may still be queued inside it. Completions
-are issued in packet order.
+an interconnect has accepted may still be queued inside it. Within a
+queue completions are written in packet order. Between queues the order
+is not kept.
 
 A queue with nothing in its FIFO stalls the path until a descriptor
 arrives. With drop enabled for the queue the packet is dropped instead,
