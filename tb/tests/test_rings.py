@@ -37,7 +37,9 @@ async def test_tiny_rings(dut):
         hq = tb.host.queues[q]
         assert hq.wraps > 150, f"q{q}: only {hq.wraps} wraps"
         assert await tb.reg_read(qreg(q, Q_CPL_HEAD)) == hq.received & 0xFFFF
-        assert await tb.reg_read(qreg(q, Q_DESC_HEAD)) == hq.received & 0xFFFF
+        # the descriptor head counts descriptors read, and all posted ones are
+        assert await tb.reg_read(qreg(q, Q_DESC_HEAD)) == hq.desc_tail & 0xFFFF
+        assert hq.desc_tail == (hq.received + 2) & 0xFFFF
 
 
 @cocotb.test()

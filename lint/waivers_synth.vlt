@@ -16,11 +16,12 @@ lint_off -rule UNUSEDSIGNAL -file "*accel_port.sv" -match "*'wr_ready'*"
 // issued when the output FIFO has room for it.
 lint_off -rule UNUSEDSIGNAL -file "*pkt_buffer.sv" -match "*'out_wr_ready'*"
 
-// dma_top: fetch_ready is only read by a_fetch_has_desc.
-lint_off -rule UNUSEDSIGNAL -file "*dma_top.sv" -match "*'fetch_ready'*"
+// dma_top: rec_ready is only read by a_rec_room. A record slot is reserved
+// when the packet starts.
+lint_off -rule UNUSEDSIGNAL -file "*dma_top.sv" -match "*'rec_ready'*"
 
 // desc_fetch: rlast_i is only read by a_rlast; the beat count is known.
 lint_off -rule UNUSEDSIGNAL -file "*desc_fetch.sv" -match "*'rlast_i'*"
 
-// cpl_wr: QI_W is only read by a_space.
-lint_off -rule UNUSEDPARAM -file "*cpl_wr.sv" -match "*'QI_W'*"
+// cpl_wr: ret_rd_valid is only read by a_b_expected.
+lint_off -rule UNUSEDSIGNAL -file "*cpl_wr.sv" -match "*'ret_rd_valid'*"

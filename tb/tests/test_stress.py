@@ -93,6 +93,13 @@ async def test_coverage_closure(dut):
     await tb.drain(timeout=600000)
     tb.accel.p_ready = 1.0
 
+    log.info("phase 3b: wire rate, slow memory; the packet buffer fills")
+    fast = tb.mem.latency
+    tb.mem.latency = 400
+    await send_random(tb, 1200, seed=106)
+    await tb.drain(timeout=900000)
+    tb.mem.latency = fast
+
     log.info("phase 4: host away; the path stalls, then with drop_en it drops")
     tb.rx.gap = 300
     tb.host.paused = True

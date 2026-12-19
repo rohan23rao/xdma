@@ -9,7 +9,7 @@ import cocotb
 import pytest
 
 from models.golden import FlowEntry
-from models.host import REG_AXI_LIMIT
+from models.host import Q_DESC_HEAD, REG_AXI_LIMIT, qreg
 from models.packets import ip4, udp_frame
 from runner import all_rtl, run
 from sysutil import bring_up, send_random
@@ -26,6 +26,22 @@ def frame(rng, n, q=1):
 
 def beats(nbytes: int) -> int:
     return (nbytes + 7) // 8
+
+
+DESC_FIFO = 16      # nic_pkg::DEF_DESC_FIFO_DEPTH
+
+
+async def check_desc_reads(tb):
+    """Reads are descriptors only, two beats each. A queue has read every
+    descriptor it used and at most a FIFO's worth more, never past the tail."""
+    heads = 0
+    for q, hq in tb.host.queues.items():
+        head = await tb.reg_read(qreg(q, Q_DESC_HEAD))
+        ahead = (head - hq.received) & 0xFFFF
+        assert ahead <= DESC_FIFO, f"q{q}: {ahead} descriptors read ahead"
+        assert ((hq.desc_tail - head) & 0xFFFF) < 0x8000, f"q{q}: read past the tail"
+        heads += head
+    assert heads < 0x10000 and tb.mem.stats["r"] == 2 * heads
 
 
 @cocotb.test()
@@ -72,7 +88,7 @@ async def test_4k_split(dut):
     assert seen["full"] > 500 and seen["short"] > 500, seen
     # data beats plus two per completion
     assert c["axi_wr_beats"] == total + 2 * 512
-    assert c["axi_rd_beats"] == 2 * 512
+    await check_desc_reads(tb)
 
 
 @cocotb.test()
@@ -108,38 +124,54 @@ async def test_limit_zero_is_one(dut):
 
 @cocotb.test()
 async def test_completion_after_data(dut):
-    """With a slave that delays and reorders responses, no completion address
-    is issued while any data burst of that packet still waits for its B."""
-    tb = await bring_up(dut, rx_kw=dict(gap=900),
+    """With a slave that delays responses and packets close enough together
+    to overlap in the DMA, no completion address is issued while a data burst
+    into that packet's buffer still waits for its B."""
+    tb = await bring_up(dut, rx_kw=dict(gap=20),
                         mem_kw=dict(latency=30, jitter=120, p_awready=0.5, p_wready=0.6,
                                     p_bvalid=0.4, p_rvalid=0.5, p_arready=0.5,
                                     strict_aw=True),
                         cfg=dict(max_outstanding=8))
-    state = dict(data_open=0, cpl=0)
-
-    def on_aw(addr, n, bid):
-        if bid == 0:
-            state["data_open"] += 1
-        else:
-            assert state["data_open"] == 0, \
-                f"completion address {addr:#x} issued with {state['data_open']} data bursts open"
-            state["cpl"] += 1
-    tb.mem.on_aw = on_aw
+    open_data = deque()        # (addr, bytes) of data bursts with no B yet, in AW order
+    snaps = {}                 # completion slot address -> open bursts when it was issued
+    state = dict(cpl=0, overlapped=0)
     tb.mem.keep_log = True
     done = [0]
 
     def watch_b():
-        # the log grows by one entry per B issued
+        # the log grows by one entry per B issued; one ID answers in order
         while done[0] < len(tb.mem.log):
             e = tb.mem.log[done[0]]
             done[0] += 1
             if e[0] == "b" and e[2] == 0:
-                state["data_open"] -= 1
+                open_data.popleft()
+
+    def on_aw(addr, n, bid):
+        watch_b()
+        if bid == 0:
+            open_data.append((addr, 8 * n))
+        else:
+            snaps.setdefault(addr, deque()).append(list(open_data))
+            state["cpl"] += 1
+            state["overlapped"] += bool(open_data)
+    tb.mem.on_aw = on_aw
     tb.hooks.append(watch_b)
+
+    def on_completion(q, v, e):
+        hq = tb.host.queues[q]
+        still_open = snaps[hq.cpl_base + 16 * e["slot"]].popleft()
+        lo, hi = e["buf_addr"], e["buf_addr"] + max(e["len"], 1)
+        for addr, nbytes in still_open:
+            assert addr + nbytes <= lo or addr >= hi, \
+                f"q{q}: completion for buffer {lo:#x} issued with data burst {addr:#x} open"
+    tb.host.on_completion = on_completion
+
     await send_random(tb, 400, seed=33, weights=dict(giant=0))
-    await tb.finish(timeout=900000)
+    await tb.finish(timeout=900000, expect_no_drops=False)
     assert state["cpl"] == tb.host.queues[0].received + tb.host.queues[1].received
     assert state["cpl"] > 100
+    # the test is only worth something if packets did overlap
+    assert state["overlapped"] > 20, state
 
 
 @cocotb.test()
@@ -163,18 +195,19 @@ async def test_fast_slave(dut):
 
 @cocotb.test()
 async def test_beats_per_packet(dut):
-    """Bus cost of one packet: ceil(len / 8) data beats, 2 completion beats,
-    2 descriptor beats. Nothing else touches the bus."""
+    """Bus cost of one packet: ceil(len / 8) data beats and 2 completion
+    beats. Descriptors are read ahead, 2 beats each, whether or not a packet
+    has used them yet. Nothing else touches the bus."""
     tb = await bring_up(dut, flows=FLOWS, rx_kw=dict(gap=PACED))
     rng = random.Random(36)
     for n in (18, 19, 25, 26, 27, 100, 1472):
-        before_w, before_r = tb.mem.stats["w"], tb.mem.stats["r"]
+        before_w = tb.mem.stats["w"]
         f = frame(rng, n)
         tb.send(f)
         await tb.drain()
         assert tb.mem.stats["w"] - before_w == beats(len(f)) + 2, f"{len(f)} byte frame"
-        assert tb.mem.stats["r"] - before_r == 2
     await tb.finish()
+    await check_desc_reads(tb)
 
 
 @pytest.mark.system

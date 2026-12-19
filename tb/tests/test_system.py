@@ -54,10 +54,10 @@ async def test_random_paced(dut):
 
 @cocotb.test()
 async def test_random_wire_rate(dut):
-    """The same mix back to back. The slow path cannot keep up and drops
-    whole frames; every loss has to show up in a drop counter, and every
-    frame that does come out has to be intact."""
-    tb = await bring_up(dut, rx_kw=dict(gap=3))
+    """The same mix back to back, with host memory slow enough that the slow
+    path cannot keep up. It drops whole frames; every loss has to show up in
+    a drop counter, and every frame that does come out has to be intact."""
+    tb = await bring_up(dut, rx_kw=dict(gap=3), mem_kw=dict(latency=400))
     await send_random(tb, 3000, seed=12)
     c = await tb.finish(expect_no_drops=False, timeout=400000)
     assert c["drop_buf_full"] > 0, "wire rate did not overload the slow path"

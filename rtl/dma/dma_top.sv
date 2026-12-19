@@ -1,28 +1,34 @@
 // Slow path: packets from the packet buffer into host memory.
 //
-// One packet at a time, start to finish:
+// Three things run side by side, each with its own AXI traffic:
 //
-//   1. look at the head packet's queue: it needs a descriptor and a free
-//      completion slot
-//   2. fetch the descriptor                       (desc_fetch, AXI read)
-//   3. write min(pkt_len, buf_len) bytes          (dma_wr, AXI write, ID 0)
-//   4. wait for every write response of step 3
-//   5. write the completion entry                 (cpl_wr via dma_wr, ID 1)
-//   6. wait for its write response, move the completion head
+//   desc_fetch  reads descriptors ahead into a small FIFO per queue
+//   dma_wr      cuts packets into data bursts and queues them
+//   cpl_wr      writes a packet's completion entry once its data is in
+//               memory, and moves the completion head when the entry is
 //
-// Step 4 is the ordering rule. Software reads the buffer as soon as it sees
-// the completion, so the data has to be in memory first. On AXI the only
-// proof that a write has landed is its B response: W beats accepted by an
-// interconnect may still be queued in it, and writes with different IDs or
-// to different slaves can be reordered on the way. So the completion is not
-// even issued until the last data B is back.
+// A packet starts when its queue has a descriptor in the FIFO, a free
+// completion slot and room for one more packet record. It is finished here
+// as soon as its last beat has left the packet buffer; the next packet
+// starts on the next cycle. Its data responses and its completion are
+// followed by cpl_wr, several packets behind.
 //
-// A queue with no descriptor (or no completion slot, or disabled) either
-// stalls the path until software posts one, or, with drop_en_i set for that
-// queue, drops the packet and counts it.
+// The ordering rule has not changed: a completion entry is issued only
+// after the write response of the packet's last data burst. Software reads
+// the buffer as soon as it sees the entry, and on AXI the only proof that a
+// write has landed is its B response. Completions are issued in packet
+// order.
 //
-// Latency: three memory round trips per packet (descriptor, data,
-// completion), back to back.
+// A queue with no descriptor in the FIFO stalls the path until one arrives.
+// The stall counter counts packets that waited for software: nothing in the
+// descriptor ring to read, or a full completion ring.
+// With drop_en_i set for the queue, the packet is dropped and counted when
+// there is no descriptor anywhere (FIFO empty, ring empty, no read in
+// flight) or no completion slot. A descriptor that is merely on its way is
+// waited for.
+//
+// Latency: 2 cycles from the head of the packet buffer to the first beat
+// collected; then see dma_wr and cpl_wr.
 // Critical path: see dma_wr and desc_fetch.
 
 module dma_top
@@ -95,95 +101,102 @@ module dma_top
   output logic                          rd_err_stb_o
 );
 
-  typedef enum logic [2:0] {S_IDLE, S_FETCH, S_START, S_DATA, S_CPL, S_DROP, S_DROPWAIT} state_e;
-
-  state_e      state_q;
-  pkt_meta_t   meta_q;
-  desc_t       desc_q;
-  logic        trunc_q;
-  logic        stalled_q;
-
-  logic [NUM_Q-1:0] desc_avail;
-  logic [NUM_Q-1:0] cpl_space;
+  typedef enum logic [0:0] {S_IDLE, S_RUN} state_e;
 
   localparam int unsigned QI_W = (NUM_Q > 1) ? $clog2(NUM_Q) : 1;
+
+  state_e      state_q;
+  rec_t        rec_q;       // the packet in the collector
+  logic        drop_q;      // it is being thrown away
+  logic        stalled_q;
+
+  logic [NUM_Q-1:0] desc_valid;
+  logic [NUM_Q-1:0] desc_none;
+  dq_t  [NUM_Q-1:0] desc;
+  logic [NUM_Q-1:0] desc_pop;
+  logic [NUM_Q-1:0] cpl_space;
+  logic             rec_room;
 
   logic [QID_W-1:0] q_in;
   logic [QI_W-1:0]  qi;
   logic             q_legal;
+  logic             q_live;
   logic             can_go;
   logic             may_drop;
+  logic             go;
+  logic             drop;
 
   assign q_in     = meta_i.qid;
   assign qi       = QI_W'(q_in);
   assign q_legal  = 32'(q_in) < NUM_Q;
-  assign can_go   = q_legal && q_en_i[qi] && desc_avail[qi] && cpl_space[qi];
-  assign may_drop = !q_legal || !q_en_i[qi] || drop_en_i[qi];
+  assign q_live   = q_legal && q_en_i[qi];
+  assign can_go   = q_live && desc_valid[qi] && cpl_space[qi] && rec_room;
+  assign may_drop = !q_live || (drop_en_i[qi] && (desc_none[qi] || !cpl_space[qi]));
 
-  logic        fetch_ready;
-  logic        desc_valid;
-  desc_t       desc;
   logic        start_ready;
-  logic        data_done;
+  logic        pkt_end;
+  logic [SEQ_W-1:0] issued;
+  logic [SEQ_W-1:0] acked;
   logic        cpl_valid;
   logic        cpl_ready;
   logic [ADDR_W-1:0] cpl_addr;
   logic [127:0]      cpl_data;
   logic        cpl_b_stb;
-  logic        cpl_done;
+  logic        rec_ready;
 
+  dq_t              dq;
   logic [LEN_W-1:0] wr_bytes;
   logic             too_long;
 
-  assign too_long = 32'(meta_q.len) > desc_q.buf_len;
-  assign wr_bytes = too_long ? desc_q.buf_len[LEN_W-1:0] : meta_q.len;
+  assign dq       = desc[qi];
+  assign too_long = {1'b0, meta_i.len} > dq.buf_len;
+  assign wr_bytes = too_long ? dq.buf_len[LEN_W-1:0] : meta_i.len;
 
-  assign meta_ready_o = (state_q == S_IDLE) && meta_valid_i && (can_go || may_drop);
+  assign go   = (state_q == S_IDLE) && meta_valid_i && start_ready && can_go;
+  assign drop = (state_q == S_IDLE) && meta_valid_i && start_ready && !can_go && may_drop;
+
+  assign meta_ready_o = go || drop;
+
+  // The packet at the head is waiting for software: its ring has no
+  // descriptor to read, or its completion ring is full. Waiting for a
+  // descriptor read that is in flight does not count.
+  logic host_wait;
+  assign host_wait = (state_q == S_IDLE) && meta_valid_i && start_ready && q_live &&
+                     !may_drop && (desc_none[qi] || !cpl_space[qi]);
+
+  always_comb begin
+    for (int unsigned i = 0; i < NUM_Q; i++) begin
+      desc_pop[i] = go && (32'(qi) == i);
+    end
+  end
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       state_q   <= S_IDLE;
-      meta_q    <= '0;
-      desc_q    <= '0;
-      trunc_q   <= 1'b0;
+      rec_q     <= '0;
+      drop_q    <= 1'b0;
       stalled_q <= 1'b0;
     end else begin
       unique case (state_q)
         S_IDLE: begin
-          if (meta_valid_i) begin
-            meta_q <= meta_i;
-            if (can_go) begin
-              state_q   <= S_FETCH;
-              stalled_q <= 1'b0;
-            end else if (may_drop) begin
-              state_q   <= S_DROP;
-              stalled_q <= 1'b0;
-            end else begin
-              stalled_q <= 1'b1;
-            end
+          if (go || drop) begin
+            state_q       <= S_RUN;
+            drop_q        <= drop;
+            stalled_q     <= 1'b0;
+            rec_q.seq_end <= '0;
+            rec_q.trunc   <= too_long;
+            rec_q.cookie  <= dq.cookie;
+            rec_q.len     <= meta_i.len;
+            rec_q.qid     <= meta_i.qid;
+            rec_q.flow_id <= meta_i.flow_id;
+            rec_q.status  <= meta_i.status;
+            rec_q.ts      <= meta_i.ts;
+          end else if (host_wait) begin
+            stalled_q <= 1'b1;
           end
         end
-        S_FETCH: begin
-          if (desc_valid) begin
-            desc_q  <= desc;
-            state_q <= S_START;
-          end
-        end
-        S_START: begin
-          trunc_q <= too_long;
-          if (start_ready) state_q <= S_DATA;
-        end
-        S_DATA: begin
-          if (data_done) state_q <= S_CPL;
-        end
-        S_CPL: begin
-          if (cpl_done) state_q <= S_IDLE;
-        end
-        S_DROP: begin
-          if (start_ready) state_q <= S_DROPWAIT;
-        end
-        S_DROPWAIT: begin
-          if (data_done) state_q <= S_IDLE;
+        S_RUN: begin
+          if (pkt_end) state_q <= S_IDLE;
         end
         default: state_q <= S_IDLE;
       endcase
@@ -200,13 +213,10 @@ module dma_top
     .size_i        (desc_size_i),
     .tail_i        (desc_tail_i),
     .head_o        (desc_head_o),
-    .avail_o       (desc_avail),
-    .req_valid_i   (state_q == S_FETCH),
-    .req_ready_o   (fetch_ready),
-    .req_q_i       (meta_q.qid),
-    .desc_valid_o  (desc_valid),
-    .desc_ready_i  (state_q == S_FETCH),
+    .valid_o       (desc_valid),
+    .none_o        (desc_none),
     .desc_o        (desc),
+    .pop_i         (desc_pop),
     .arvalid_o     (m_arvalid_o),
     .arready_i     (m_arready_i),
     .araddr_o      (m_araddr_o),
@@ -224,11 +234,13 @@ module dma_top
     .clk               (clk),
     .rst_n             (rst_n),
     .max_outstanding_i (max_outstanding_i),
-    .start_valid_i     ((state_q == S_START) || (state_q == S_DROP)),
+    .start_valid_i     (go || drop),
     .start_ready_o     (start_ready),
-    .start_addr_i      (desc_q.buf_addr),
-    .start_bytes_i     ((state_q == S_DROP) ? '0 : wr_bytes),
-    .data_done_o       (data_done),
+    .start_addr_i      (dq.buf_addr),
+    .start_bytes_i     (drop ? '0 : wr_bytes),
+    .pkt_end_stb_o     (pkt_end),
+    .issued_o          (issued),
+    .acked_o           (acked),
     .pb_valid_i        (pb_valid_i),
     .pb_ready_o        (pb_ready_o),
     .pb_data_i         (pb_data_i),
@@ -256,66 +268,97 @@ module dma_top
     .wr_err_stb_o      (wr_err_stb_o)
   );
 
-  logic [STATUS_W-1:0] cpl_status;
+  // the record goes out with the packet's last beat and carries the count
+  // of data bursts queued so far, this cycle's included
+  rec_t rec_push;
 
   always_comb begin
-    cpl_status           = meta_q.status;
-    cpl_status[ST_TRUNC] = trunc_q;
+    rec_push         = rec_q;
+    rec_push.seq_end = issued;
   end
+
+  logic [NUM_Q-1:0]  done_stb;
+  logic [TS_W-1:0]   done_ts;
+  logic              done_trunc;
 
   cpl_wr #(
     .NUM_Q (NUM_Q)
   ) u_cpl_wr (
-    .clk           (clk),
-    .rst_n         (rst_n),
-    .q_en_i        (q_en_i),
-    .base_i        (cpl_base_i),
-    .size_i        (cpl_size_i),
-    .tail_i        (cpl_tail_i),
-    .head_o        (cpl_head_o),
-    .space_o       (cpl_space),
-    .req_valid_i   (state_q == S_CPL),
-    .req_done_o    (cpl_done),
-    .req_q_i       (meta_q.qid),
-    .req_len_i     (meta_q.len),
-    .req_status_i  (cpl_status),
-    .req_flow_id_i (meta_q.flow_id),
-    .req_ts_i      (meta_q.ts),
-    .req_cookie_i  (desc_q.flags[15:0]),
-    .cpl_valid_o   (cpl_valid),
-    .cpl_ready_i   (cpl_ready),
-    .cpl_addr_o    (cpl_addr),
-    .cpl_data_o    (cpl_data),
-    .cpl_b_stb_i   (cpl_b_stb)
+    .clk          (clk),
+    .rst_n        (rst_n),
+    .q_en_i       (q_en_i),
+    .base_i       (cpl_base_i),
+    .size_i       (cpl_size_i),
+    .tail_i       (cpl_tail_i),
+    .head_o       (cpl_head_o),
+    .space_o      (cpl_space),
+    .alloc_stb_i  (go),
+    .alloc_q_i    (meta_i.qid),
+    .rec_valid_i  ((state_q == S_RUN) && pkt_end && !drop_q),
+    .rec_ready_o  (rec_ready),
+    .rec_i        (rec_push),
+    .rec_room_o   (rec_room),
+    .acked_i      (acked),
+    .cpl_valid_o  (cpl_valid),
+    .cpl_ready_i  (cpl_ready),
+    .cpl_addr_o   (cpl_addr),
+    .cpl_data_o   (cpl_data),
+    .cpl_b_stb_i  (cpl_b_stb),
+    .done_stb_o   (done_stb),
+    .done_len_o   (q_pkt_len_o),
+    .done_ts_o    (done_ts),
+    .done_trunc_o (done_trunc)
   );
 
   // ---- events ----
   logic [TS_W-1:0] age;
-  assign age = cyc_i - meta_q.ts;
+  assign age = cyc_i - done_ts;
 
-  always_comb begin
-    for (int unsigned i = 0; i < NUM_Q; i++) begin
-      q_pkt_stb_o[i] = cpl_done && (32'(meta_q.qid) == i);
-    end
-  end
-
-  assign q_pkt_len_o        = meta_q.len;
-  assign drop_no_desc_stb_o = (state_q == S_DROP) && start_ready;
-  assign stall_stb_o        = (state_q == S_IDLE) && meta_valid_i && !can_go && !may_drop && !stalled_q;
-  assign trunc_stb_o        = cpl_done && trunc_q;
-  assign lat_stb_o          = cpl_done;
+  assign q_pkt_stb_o        = done_stb;
+  assign drop_no_desc_stb_o = drop;
+  assign stall_stb_o        = host_wait && !stalled_q;
+  assign trunc_stb_o        = cpl_b_stb && done_trunc;
+  assign lat_stb_o          = cpl_b_stb;
   assign lat_o              = (age[TS_W-1:16] != '0) ? 16'hFFFF : age[15:0];
 
 `ifndef SYNTHESIS
-  // The ordering rule: no completion is offered to the write engine while
-  // a data burst of the same packet has no response.
-  a_cpl_after_data : assert property (@(posedge clk) disable iff (!rst_n)
-    cpl_valid |-> (u_dma_wr.data_pend_q == '0))
-    else $error("dma_top: completion issued before the data's last B");
+  // one packet in the collector at a time, and a record slot was reserved
+  // for it when it started
+  a_rec_room : assert property (@(posedge clk) disable iff (!rst_n)
+    ((state_q == S_RUN) && pkt_end && !drop_q) |-> rec_ready)
+    else $error("dma_top: no room for the packet record");
 
-  a_fetch_has_desc : assert property (@(posedge clk) disable iff (!rst_n)
-    ((state_q == S_FETCH) && !desc_valid) |-> (fetch_ready || (u_desc_fetch.state_q != 3'd0)))
-    else $error("dma_top: fetch requested from an empty ring");
+  a_end_in_run : assert property (@(posedge clk) disable iff (!rst_n)
+    pkt_end |-> (state_q == S_RUN))
+    else $error("dma_top: packet end with no packet started");
+
+  a_start_has_desc : assert property (@(posedge clk) disable iff (!rst_n)
+    go |-> (desc_valid[qi] && cpl_space[qi]))
+    else $error("dma_top: packet started without a descriptor or a completion slot");
+
+  // The ordering rule, counted independently of cpl_wr: data bursts queued
+  // up to the end of each packet, in packet order, against data responses
+  // seen on the bus when that packet's completion entry is handed over.
+  int unsigned sva_issued;
+  int unsigned sva_acked;
+  int unsigned sva_need [$];
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      sva_issued <= 0;
+      sva_acked  <= 0;
+      sva_need.delete();
+    end else begin
+      if (u_dma_wr.aw_wr_valid && u_dma_wr.aw_wr_ready) sva_issued <= sva_issued + 1;
+      if (m_bvalid_i && m_bready_o && (m_bid_i == AXI_ID_DATA)) sva_acked <= sva_acked + 1;
+      if ((state_q == S_RUN) && pkt_end && !drop_q)
+        sva_need.push_back(sva_issued + ((u_dma_wr.aw_wr_valid && u_dma_wr.aw_wr_ready) ? 1 : 0));
+      if (cpl_valid && cpl_ready) begin
+        a_cpl_after_data : assert (sva_need.size() > 0 && sva_acked >= sva_need[0])
+          else $error("dma_top: completion issued before the data's last B");
+        void'(sva_need.pop_front());
+      end
+    end
+  end
 `endif
 
 endmodule : dma_top

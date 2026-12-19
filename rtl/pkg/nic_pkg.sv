@@ -25,6 +25,9 @@ package nic_pkg;
   localparam int unsigned DEF_PKT_BUF_WORDS = 2048; // packet buffer, 64-bit words
   localparam int unsigned DEF_PKT_META_DEPTH = 32;  // committed packets waiting for the DMA
   localparam int unsigned DEF_ACCEL_FIFO_DEPTH = 32;
+  localparam int unsigned DEF_DESC_FIFO_DEPTH = 16; // descriptors read ahead, per queue
+  localparam int unsigned DMA_REC_DEPTH = 16;       // packets between data and completion
+  localparam int unsigned SEQ_W         = 16;       // data burst sequence numbers
 
   localparam int unsigned AXI_ID_W      = 2;
   localparam int unsigned BURST_BEATS   = 16;   // longest AXI burst issued
@@ -133,6 +136,27 @@ package nic_pkg;
     logic [31:0] buf_len;
     logic [63:0] buf_addr;
   } desc_t;
+
+  // Descriptor as kept by the hardware after the fetch. buf_len saturates
+  // at 2**LEN_W, which no frame reaches.
+  typedef struct packed {
+    logic [15:0]      cookie;
+    logic [LEN_W:0]   buf_len;
+    logic [63:0]      buf_addr;
+  } dq_t;
+
+  // A packet whose data is on its way to memory and whose completion entry
+  // is still to be written.
+  typedef struct packed {
+    logic [SEQ_W-1:0]     seq_end;   // data bursts queued up to its end
+    logic                 trunc;
+    logic [15:0]          cookie;
+    logic [LEN_W-1:0]     len;
+    logic [QID_W-1:0]     qid;
+    logic [FLOW_ID_W-1:0] flow_id;
+    logic [STATUS_W-1:0]  status;
+    logic [TS_W-1:0]      ts;
+  } rec_t;
 
   // Ones' complement add of two 16-bit values, end-around carry folded in.
   function automatic logic [15:0] oc_add(input logic [15:0] a, input logic [15:0] b);
