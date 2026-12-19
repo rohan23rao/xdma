@@ -4,17 +4,17 @@ cocotb on Verilator, with assertions compiled in. The numbers below are
 from the last full run and are filled in by `scripts/report.py`.
 
 <!-- report:verification -->
-|  | v3 | v2 | v1 |
-|---|---|---|---|
-| test files | 13 | 13 | 13 |
-| tests | 86 | 86 | 81 |
-| failing | 0 | 0 | 0 |
-| coverage bins hit | 84 | 84 | 84 |
-| coverage bins | 90 | 90 | 90 |
-| frames in the soak runs | 104,000 | 104,000 | 104,000 |
-| cycles in the soak runs | 10,747,634 | 10,747,982 | 10,873,656 |
-| mutations | 25 | 25 | 23 |
-| mutations killed | 25 | 25 | 23 |
+|  | v4 | v3 | v2 | v1 |
+|---|---|---|---|---|
+| test files | 14 | 13 | 13 | 13 |
+| tests | 89 | 86 | 86 | 81 |
+| failing | 0 | 0 | 0 | 0 |
+| coverage bins hit | 84 | 84 | 84 | 84 |
+| coverage bins | 90 | 90 | 90 | 90 |
+| frames in the soak runs | 104,000 | 104,000 | 104,000 | 104,000 |
+| cycles in the soak runs | 10,742,957 | 10,747,634 | 10,747,982 | 10,873,656 |
+| mutations | 29 | 25 | 25 | 23 |
+| mutations killed | 29 | 25 | 25 | 23 |
 <!-- /report:verification -->
 
 ## How a frame is checked
@@ -51,6 +51,7 @@ the phase bit alone and gives buffers back, with settable laziness.
 
 | file | what it covers |
 |---|---|
+| `test_models` | the frame builder and the reference model against hand-worked values and a second checksum routine; no simulator |
 | `test_unit_fifo`, `test_unit_sram_1r1w` | library cells: order, flags, port contract |
 | `test_parser` | every header variant against the model: tag, every header length, non-IP, non-UDP, fragments, runts, back-to-back frames |
 | `test_unit_csum` | IP and UDP checksums against a Python reference: random data, every single-bit error, odd lengths, padding, the 0xFFFF and zero cases |
@@ -59,7 +60,7 @@ the phase bit alone and gives buffers back, with settable laziness.
 | `test_unit_pkt_buffer` | commit and rollback, full buffer drops whole frames, random verdicts and read stalls |
 | `test_unit_irq_coalesce` | a cycle-exact model plus one directed test per rule |
 | `test_system` | random traffic paced and at wire rate, accelerator backpressure, flow table updates under traffic, receive disable |
-| `test_dma` | 4 KB splits with the crossings predicted, the outstanding limit, completion after data with packets overlapped, slow and fast slaves, descriptor read-ahead bounded |
+| `test_dma` | 4 KB splits with the crossings predicted, the outstanding limit, completion after data with packets overlapped, completion entries sharing bursts across a page boundary and the ring wrap, a lone completion not starved by another queue, slow and fast slaves, descriptor read-ahead bounded |
 | `test_rings` | two-entry rings wrapping hundreds of times, unequal ring sizes, a slow host, descriptors running out, a descriptor ring across a 4 KB boundary, full completion ring, drop mode, truncation, interrupts, reprogramming a queue |
 | `test_errors` | FCS errors, bad checksums, single-bit errors, giants, runts, lying length fields, all of it at wire rate |
 | `test_stress` | coverage closure, then four soak seeds |
@@ -141,6 +142,10 @@ to fail. A mutation that survives is a hole in the tests.
 | `accel-no-cut` | accelerator port | When the FIFO fills in the middle of a packet the packet has to end with the discard flag; dropping beats silently delivers a short packet as good. | `test_accel_backpressure` | killed |
 | `dma-no-4k-split` | write engine | An AXI burst may not cross a 4 KB boundary. | `test_4k_split` | killed |
 | `dma-limit-ignored` | write engine | No more than AXI_LIMIT bursts may be in flight. | `test_outstanding_limit` | killed |
+| `cpl-burst-crosses-4k` | write engine | A completion entry at the start of a page cannot join the burst that ends the page before. | `test_completions_share_bursts` | killed |
+| `cpl-joins-wrong-slot` | write engine | An entry joins the staged burst only if its slot is the next one in memory. At the ring's wrap it is not. | `test_completions_share_bursts` | killed |
+| `cpl-starved-by-data` | write engine | Data may pass a waiting completion burst only eight times. | `test_lone_completion_not_starved` | killed |
+| `cpl-retire-one-per-burst` | completion ring | A write response retires every entry its burst carried. | `test_completions_share_bursts` | killed |
 | `dma-wlast-early` | write engine | WLAST belongs on the last beat of the burst. | `test_beats_per_packet` | killed |
 | `dma-completion-before-data` | completion ring | The completion may only be issued once every data burst has its write response. | `test_completion_after_data` | killed |
 | `dma-no-truncation` | sequencer | A frame longer than its buffer is cut at buf_len. | `test_truncation` | killed |
@@ -154,7 +159,7 @@ to fail. A mutation that survives is a hole in the tests.
 | `top-fcs-frame-kept` | top | A frame with an FCS error is not delivered unless rx_all is set. | `test_fcs_drop` | killed |
 | `top-zero-csum-flagged-bad` | top | A UDP checksum of zero means none was computed; the fast path must not flag such a packet. | `test_checksums_fast_path` | killed |
 
-Run at v3.
+Run at v4.
 <!-- /report:mutations -->
 
 ## What is not verified

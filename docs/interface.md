@@ -57,6 +57,9 @@ dropped whole and counted. A packet already under way is cut, ended with
 - A completion entry is issued only after the write response for the last
   data burst of its packet. Software may read the buffer as soon as it
   sees the entry.
+- Completion entries of one queue that are neighbours in memory can share
+  a burst, up to eight entries. Software cannot tell: every entry is still
+  written whole, in ring order, with its phase bit.
 - W beats follow the order of the AW channel. There is no interleaving.
 - Error responses are counted in `STATUS` and otherwise ignored.
 
@@ -96,7 +99,7 @@ Completion entry, written by the hardware:
 | 127 | phase |
 
 One packet uses one descriptor and produces one completion entry, in
-order. If the frame is longer than the buffer, the first `buffer length`
+order within its queue. If the frame is longer than the buffer, the first `buffer length`
 bytes are written, nothing past them, and the status says so.
 
 The phase bit is 1 on the first pass over the completion ring, 0 on the

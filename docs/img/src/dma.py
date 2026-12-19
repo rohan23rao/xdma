@@ -37,12 +37,12 @@ f.line([(6.8, 3.15), (7.6, 3.15)])
 # completion writer
 f.box(4.9, 4.4, 1.9, 1.0, "records waiting\nfor their data\n16 packets", "flop")
 f.line([(4.7, 4.6), (4.9, 4.6)])
-f.box(7.6, 4.4, 1.8, 1.0, "completion\nentry, 2 beats", "flop")
+f.box(7.6, 4.4, 1.8, 1.0, "completion bursts\n1 staged per queue\n<= 8 entries", "flop")
 f.line([(6.8, 4.9), (7.6, 4.9)])
 f.text(8.5, 4.0, "issued when data responses >=\nbursts queued for the packet", size=8.5)
 
 # launch
-f.box(10.3, 2.2, 2.0, 1.6, "launch\ncompletions first,\noutstanding\n< AXI_LIMIT", "comb")
+f.box(10.3, 2.2, 2.0, 1.6, "launch\ndata first unless a\ncompletion is urgent,\nopen < AXI_LIMIT", "comb")
 f.line([(9.4, 3.15), (10.3, 3.15)])
 f.line([(9.4, 4.9), (9.9, 4.9), (9.9, 3.5), (10.3, 3.5)])
 f.box(10.3, 0.9, 2.0, 0.8, "launch order", "flop")
@@ -62,7 +62,7 @@ f.text(14.75, 4.25, "B", color=GREEN, weight="bold")
 f.box(10.9, 4.1, 2.0, 0.8, "count by ID", "flop")
 f.line([(10.9, 4.35), (10.5, 4.35), (10.5, 5.7), (5.85, 5.7), (5.85, 5.4)], color=ORANGE)
 f.line([(11.9, 4.9), (11.9, 5.35), (13.2, 5.35)], color=ORANGE)
-f.text(14.2, 5.35, "ID 1: completion head + 1,\ninterrupt logic", color=ORANGE, size=8.5)
+f.text(14.2, 5.35, "ID 1: completion head moves,\ninterrupt logic", color=ORANGE, size=8.5)
 f.text(9.9, 5.95, "ID 0: data responses", color=ORANGE, size=8.5, ha="left")
 
 f.legend(10.2, 0.25)
