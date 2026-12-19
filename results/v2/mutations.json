@@ -1,0 +1,227 @@
+[
+ {
+  "name": "parser-vlan-ethertype",
+  "area": "parser",
+  "file": "rtl/rx/rx_parser.sv",
+  "why": "Behind a tag the real ethertype is two beats in. Without this line a tagged IPv4 frame is not seen as IPv4.",
+  "test": "tests/test_parser.py",
+  "case": "test_vlan_and_every_ihl",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "parser-ihl-ignored",
+  "area": "parser",
+  "file": "rtl/rx/rx_parser.sv",
+  "why": "The UDP header starts after the IP options. Assuming a 20-byte header reads the ports out of the options.",
+  "test": "tests/test_parser.py",
+  "case": "test_vlan_and_every_ihl",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "parser-oversize-off-by-one",
+  "area": "parser",
+  "file": "rtl/rx/rx_parser.sv",
+  "why": "A frame of exactly MAX_LEN bytes is legal.",
+  "test": "tests/test_errors.py",
+  "case": "test_giants",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "csum-no-udp-length",
+  "area": "checksum",
+  "file": "rtl/rx/rx_csum.sv",
+  "why": "The pseudo-header includes the UDP length.",
+  "test": "tests/test_unit_csum.py",
+  "case": "test_random_good_and_bad",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "csum-accepts-zero-sum",
+  "area": "checksum",
+  "file": "rtl/rx/rx_csum.sv",
+  "why": "A correct datagram sums to 0xFFFF. Accepting 0 as well lets errors through.",
+  "test": "tests/test_unit_csum.py",
+  "case": "test_single_bit_errors",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "realign-no-flush",
+  "area": "realigner",
+  "file": "rtl/rx/realigner.sv",
+  "why": "The bytes left in the residue register after the last input beat need a beat of their own.",
+  "test": "tests/test_unit_realigner.py",
+  "case": "test_every_offset_and_length",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "steer-highest-index-wins",
+  "area": "flow table",
+  "file": "rtl/rx/flow_steer.sv",
+  "why": "When two entries match, the lower index wins.",
+  "test": "tests/test_unit_flow_steer.py",
+  "case": "test_lowest_index_wins",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "steer-source-not-compared",
+  "area": "flow table",
+  "file": "rtl/rx/flow_steer.sv",
+  "why": "An entry with match_src set only matches its source address.",
+  "test": "tests/test_unit_flow_steer.py",
+  "case": "test_source_match",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "pktbuf-no-rollback",
+  "area": "packet buffer",
+  "file": "rtl/rx/pkt_buffer.sv",
+  "why": "A frame that is not kept has to leave the write pointer where the last kept frame ended.",
+  "test": "tests/test_unit_pkt_buffer.py",
+  "case": "test_commit_and_rollback",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "pktbuf-keeps-overflowed-frame",
+  "area": "packet buffer",
+  "file": "rtl/rx/pkt_buffer.sv",
+  "why": "A frame that lost a beat to a full buffer must be dropped whole, not delivered short.",
+  "test": "tests/test_unit_pkt_buffer.py",
+  "case": "test_full_drops_whole_frames",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "accel-no-cut",
+  "area": "accelerator port",
+  "file": "rtl/rx/accel_port.sv",
+  "why": "When the FIFO fills in the middle of a packet the packet has to end with the discard flag; dropping beats silently delivers a short packet as good.",
+  "test": "tests/test_system.py",
+  "case": "test_accel_backpressure",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "dma-no-4k-split",
+  "area": "write engine",
+  "file": "rtl/dma/dma_wr.sv",
+  "why": "An AXI burst may not cross a 4 KB boundary.",
+  "test": "tests/test_dma.py",
+  "case": "test_4k_split",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "dma-limit-ignored",
+  "area": "write engine",
+  "file": "rtl/dma/dma_wr.sv",
+  "why": "No more than AXI_LIMIT bursts may be in flight.",
+  "test": "tests/test_dma.py",
+  "case": "test_outstanding_limit",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "dma-wlast-early",
+  "area": "write engine",
+  "file": "rtl/dma/dma_wr.sv",
+  "why": "WLAST belongs on the last beat of the burst.",
+  "test": "tests/test_dma.py",
+  "case": "test_beats_per_packet",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "dma-completion-before-data",
+  "area": "completion ring",
+  "file": "rtl/dma/cpl_wr.sv",
+  "why": "The completion may only be issued once every data burst has its write response.",
+  "test": "tests/test_dma.py",
+  "case": "test_completion_after_data",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "dma-no-truncation",
+  "area": "sequencer",
+  "file": "rtl/dma/dma_top.sv",
+  "why": "A frame longer than its buffer is cut at buf_len.",
+  "test": "tests/test_rings.py",
+  "case": "test_truncation",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "dma-drop-en-ignored",
+  "area": "sequencer",
+  "file": "rtl/dma/dma_top.sv",
+  "why": "With drop_en a queue without descriptors drops instead of holding up the other queue.",
+  "test": "tests/test_rings.py",
+  "case": "test_drop_en",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "cpl-phase-stuck",
+  "area": "completion ring",
+  "file": "rtl/dma/cpl_wr.sv",
+  "why": "The phase bit flips on every pass over the ring; software finds new entries by it.",
+  "test": "tests/test_rings.py",
+  "case": "test_tiny_rings",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "desc-empty-ring-read",
+  "area": "descriptor ring",
+  "file": "rtl/dma/desc_fetch.sv",
+  "why": "head == tail means empty. Reading on anyway hands out stale descriptors.",
+  "test": "tests/test_rings.py",
+  "case": "test_descriptors_run_out",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "desc-read-crosses-4k",
+  "area": "descriptor ring",
+  "file": "rtl/dma/desc_fetch.sv",
+  "why": "A descriptor read burst stops at a 4 KB boundary like any other burst.",
+  "test": "tests/test_rings.py",
+  "case": "test_desc_ring_crosses_page",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "desc-fifo-overrun",
+  "area": "descriptor ring",
+  "file": "rtl/dma/desc_fetch.sv",
+  "why": "Descriptors are only read ahead when the FIFO has room for them.",
+  "test": "tests/test_system.py",
+  "case": "test_random_paced",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "irq-count-off-by-one",
+  "area": "interrupts",
+  "file": "rtl/csr/irq_coalesce.sv",
+  "why": "The interrupt fires when the pending count reaches the threshold, not one later.",
+  "test": "tests/test_unit_irq_coalesce.py",
+  "case": "test_count_threshold",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "irq-not-cleared",
+  "area": "interrupts",
+  "file": "rtl/csr/irq_coalesce.sv",
+  "why": "Writing the consumed index drops the line and restarts the timer.",
+  "test": "tests/test_unit_irq_coalesce.py",
+  "case": "test_clear_and_rearm",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "top-fcs-frame-kept",
+  "area": "top",
+  "file": "rtl/top/nic_top.sv",
+  "why": "A frame with an FCS error is not delivered unless rx_all is set.",
+  "test": "tests/test_errors.py",
+  "case": "test_fcs_drop",
+  "verdict": "KILLED"
+ },
+ {
+  "name": "top-zero-csum-flagged-bad",
+  "area": "top",
+  "file": "rtl/top/nic_top.sv",
+  "why": "A UDP checksum of zero means none was computed; the fast path must not flag such a packet.",
+  "test": "tests/test_errors.py",
+  "case": "test_checksums_fast_path",
+  "verdict": "KILLED"
+ }
+]
