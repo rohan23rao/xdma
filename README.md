@@ -23,6 +23,7 @@ no place and route.
 <!-- report:summary -->
 |  | clock, ns | bus rate, Gb/s | fast path, cycles | fast path, ns | slow path 64 B, cycles | slow path 64 B, ns | slow path kept at wire rate, 64 B | 1518 B | cells | flops |
 |---|---|---|---|---|---|---|---|---|---|---|
+| **v4** | 1.44 | 44.3 | 5 | 7.2 | 135 | 195 | 56.2% | 82.6% | 98,058 | 22,028 |
 | **v3** | 1.53 | 41.9 | 5 | 7.6 | 135 | 206 | 36.3% | 82.6% | 87,754 | 19,592 |
 | **v2** | 2.83 | 22.6 | 5 | 14.1 | 135 | 382 | 36.3% | 82.6% | 86,570 | 19,130 |
 | **v1** | 2.82 | 22.7 | 5 | 14.1 | 198 | 559 | 5.4% | 25.4% | 61,016 | 13,237 |
@@ -53,6 +54,71 @@ How these are measured and what they leave out is in
 
 Newest first. Each one starts from what the synthesis, timing and benchmark
 reports of the one before it said.
+
+### v4: completion entries share bursts
+
+**What the v3 reports said.** The slow path was held by the limit on open
+write bursts, not by anything inside the design. `AXI_LIMIT` resets to 4.
+A 64-byte packet costs two bursts, its data and its completion entry, and
+with 50-cycle memory four bursts come back about every 58 cycles: one
+packet per 30 cycles against one per 11 on the wire. 36% were kept.
+
+**What changed.** The data of two packets cannot share a burst, the
+buffers are apart. Their completion entries can: they are neighbours in
+the ring.
+
+- The write engine stages one completion burst per queue. An entry whose
+  slot follows the staged burst in memory joins it, up to eight entries,
+  not across a 4 KB boundary.
+- A staged completion burst is launched when no data burst wants the slot.
+  Otherwise data goes first, until the staged burst blocks its queue's
+  next entry or eight data bursts have gone past it.
+- One write response now retires several entries. Each queue keeps its own
+  list of entries in flight, because bursts of different queues are no
+  longer launched in packet order.
+
+**Result.** Same benchmark, two queues, share of frames kept at wire rate.
+
+| memory latency | frame | v3 | v4 |
+|---|---|---|---|
+| 50 cycles | 64 B | 36.3% | 56.2% |
+| 50 cycles | 128 B | 57.2% | 86.1% |
+| 50 cycles | 256 B | 69.7% | 80.8% |
+| 50 cycles | 1518 B | 82.6% | 82.6% |
+| 50 cycles | IMIX | 55.7% | 60.1% |
+| 20 cycles | 64 B | 69.6% | 100.0% |
+| 20 cycles | IMIX | 90.3% | 96.9% |
+
+The latency of a lone packet is the same as in v3 at every size and every
+memory latency: with nothing else waiting, a completion leaves at once.
+
+**Cost.** 87,754 to 98,058 cells and 19,592 to 22,028 flops: a 16-beat
+staging FIFO and a list of entries in flight for each queue. The clock
+reads 1.44 ns against 1.53; that is about the noise of the flow and I do
+not count it. Under saturation a completion can now sit behind up to eight
+data bursts; a test holds that bound for a lone packet on one queue while
+another queue fills every slot. The order of completions between queues
+is no longer the order of the packets. Within a queue it still is.
+
+**What went wrong on the way.**
+
+- The first version staged a single burst and launched completions ahead
+  of data, as before. In the test I wrote for it 1 burst of 253 carried
+  more than one entry. A completion that goes first never waits long
+  enough to get a neighbour, and with two queues taking turns two entries
+  in a row are never neighbours anyway. Hence one staged burst per queue
+  and data first.
+- The benchmark then said 64-byte throughput had fallen to 8%. The drop
+  counter in the same run said 61% were kept. The benchmark counted
+  completion write responses, which had been one per packet until now. It
+  counts entries now. I re-ran the changed benchmark on v1, v2 and v3 and
+  the three result files came out identical to the stored ones, byte for
+  byte.
+- A mutation that lets a shared burst grow past 16 beats survived. The
+  staging FIFO is 16 beats deep, so the burst cannot grow further whatever
+  the comparison says. I replaced the mutation with one that joins an
+  entry to the wrong slot, and added a test that fills a burst to exactly
+  16 beats, which the first test never did.
 
 ### v3: the clock
 
@@ -211,28 +277,32 @@ the ports, the ring formats and the register map.
 
 ## What limits it now
 
-- The limit on open write bursts. A 64-byte packet is two bursts, its data
-  and its completion entry, and `AXI_LIMIT` resets to 4. With 50-cycle
-  memory that is one packet every 30 cycles; the wire delivers one every
-  11.
-- The clock has no single worst path left. The ten slowest registers are
-  within 13% of each other and sit in the parser, the register block, the
-  descriptor fetch, the checksum and the write engine.
+- The memory behind the AXI master. With four open bursts and 50-cycle
+  memory, eight small packets need nine bursts and a 1518-byte frame needs
+  twelve. `AXI_LIMIT` goes up to 15 if the slave allows it. I have not
+  measured other settings.
+- The fast path is five cycles. One of them is the register between the
+  realigner and the accelerator FIFO. The payload only ever starts in lane
+  2 or 6, so the realigner could be a two-way mux and might fit in the
+  FIFO's write cycle. Not tried.
+- The clock has no single worst path left. In v3 the ten slowest registers
+  were within 13% of each other, spread over the parser, the register
+  block, the descriptor fetch, the checksum and the write engine.
 
 ## Verification
 
 <!-- report:verification -->
-|  | v3 | v2 | v1 |
-|---|---|---|---|
-| test files | 13 | 13 | 13 |
-| tests | 86 | 86 | 81 |
-| failing | 0 | 0 | 0 |
-| coverage bins hit | 84 | 84 | 84 |
-| coverage bins | 90 | 90 | 90 |
-| frames in the soak runs | 104,000 | 104,000 | 104,000 |
-| cycles in the soak runs | 10,747,634 | 10,747,982 | 10,873,656 |
-| mutations | 25 | 25 | 23 |
-| mutations killed | 25 | 25 | 23 |
+|  | v4 | v3 | v2 | v1 |
+|---|---|---|---|---|
+| test files | 14 | 13 | 13 | 13 |
+| tests | 89 | 86 | 86 | 81 |
+| failing | 0 | 0 | 0 | 0 |
+| coverage bins hit | 84 | 84 | 84 | 84 |
+| coverage bins | 90 | 90 | 90 | 90 |
+| frames in the soak runs | 104,000 | 104,000 | 104,000 | 104,000 |
+| cycles in the soak runs | 10,742,957 | 10,747,634 | 10,747,982 | 10,873,656 |
+| mutations | 29 | 25 | 25 | 23 |
+| mutations killed | 29 | 25 | 25 | 23 |
 <!-- /report:verification -->
 
 Every frame the testbench sends is classified by a Python model first, and
