@@ -7,6 +7,7 @@ one at a time and reports any that survive.
 
 PARSER = "rtl/rx/rx_parser.sv"
 CSUM = "rtl/rx/rx_csum.sv"
+PKG = "rtl/pkg/nic_pkg.sv"
 STEER = "rtl/rx/flow_steer.sv"
 REALIGN = "rtl/rx/realigner.sv"
 ACCEL = "rtl/rx/accel_port.sv"
@@ -56,19 +57,19 @@ MUTATIONS = [
         area="checksum",
         file=CSUM,
         why="The pseudo-header includes the UDP length.",
-        find="                      20'(PROTO_UDP) + 20'(hdr_i.udp_len);",
-        replace="                      20'(PROTO_UDP);",
+        find="                         16'(PROTO_UDP), hdr_i.udp_len);",
+        replace="                         16'(PROTO_UDP), 16'd0);",
         test="tests/test_unit_csum.py",
         case="test_random_good_and_bad",
     ),
     dict(
-        name="csum-accepts-zero-sum",
+        name="csum-compare-misses-a-bit",
         area="checksum",
-        file=CSUM,
-        why="A correct datagram sums to 0xFFFF. Accepting 0 as well lets "
-            "errors through.",
-        find="        udp_csum_ok_o <= complete && (total == 16'hFFFF);",
-        replace="        udp_csum_ok_o <= complete && ((total == 16'hFFFF) || (total[0] == 1'b1));",
+        file=PKG,
+        why="Every bit of the sum takes part in the final compare. Leaving "
+            "one out lets single-bit errors through.",
+        find="    return (p.s == ~p.c) || ((&p.s) && (&p.c));",
+        replace="    return (p.s[14:0] == ~p.c[14:0]) || ((&p.s) && (&p.c));",
         test="tests/test_unit_csum.py",
         case="test_single_bit_errors",
     ),

@@ -9,10 +9,14 @@
 // is the parser's udp_csum_zero; this module still reports the sum, and the
 // top level ignores it.
 //
+// The sum is kept in carry-save form with the carry wrapped around (see
+// nic_pkg), so a beat goes through three compressors and no adder, and the
+// final test is a bitwise compare.
+//
 // Latency: the verdict is registered and lines up with the frame's last
 // beat one stage after the parser (the stage flow_steer drives).
-// Critical path: beat data -> byte mask -> five-input adder -> fold ->
-// pseudo-header adder -> fold -> compare. All in one cycle on the last beat.
+// Critical path: byte counts -> byte mask -> seven compressors (the beat,
+// then the pseudo-header) -> compare.
 
 module rx_csum
   import nic_pkg::*;
@@ -31,7 +35,7 @@ module rx_csum
   output logic        udp_csum_ok_o
 );
 
-  logic [15:0] acc_q;
+  oc_cs_t      acc_q;          // running sum, carry-save
   logic        in_udp_q;       // the first UDP beat has gone by
   logic        rem_valid_q;
   logic [15:0] rem_q;          // UDP bytes still to come
@@ -51,7 +55,7 @@ module rx_csum
                   (beat_idx_i == {4'd0, hdr_i.l4_off[6:3]});
   assign active = !beat_i.sof && (in_udp_q || first);
   assign lo     = first ? hdr_i.l4_off[2:0] : 3'd0;
-  assign nkeep  = popcount8(beat_i.keep);
+  assign nkeep  = keep_count(beat_i.keep);
 
   // Remaining UDP bytes before this beat. Up to the beat that carries the
   // length field every byte from L4 on is part of the 8-byte UDP header, so
@@ -71,10 +75,9 @@ module rx_csum
   end
 
   logic [15:0] w [4];
-  logic [19:0] beat_sum;
-  logic [15:0] acc_d;
-  logic [19:0] pseudo_sum;
-  logic [15:0] total;
+  oc_cs_t      acc_base;
+  oc_cs_t      acc_d;
+  oc_cs_t      total;
   logic        complete;
 
   always_comb begin
@@ -84,16 +87,14 @@ module rx_csum
     end
   end
 
-  assign beat_sum = 20'(beat_i.sof ? 16'd0 : acc_q) +
-                    20'(w[0]) + 20'(w[1]) + 20'(w[2]) + 20'(w[3]);
-  assign acc_d    = oc_fold(beat_sum);
+  assign acc_base = beat_i.sof ? '0 : acc_q;
+  assign acc_d    = oc_csa6(acc_base.s, acc_base.c, w[0], w[1], w[2], w[3]);
 
   // pseudo-header: source and destination address, protocol, UDP length
-  assign pseudo_sum = 20'(acc_d) +
-                      20'(hdr_i.src_ip[31:16]) + 20'(hdr_i.src_ip[15:0]) +
-                      20'(hdr_i.dst_ip[31:16]) + 20'(hdr_i.dst_ip[15:0]) +
-                      20'(PROTO_UDP) + 20'(hdr_i.udp_len);
-  assign total      = oc_fold(pseudo_sum);
+  assign total = oc_csa8(acc_d.s, acc_d.c,
+                         hdr_i.src_ip[31:16], hdr_i.src_ip[15:0],
+                         hdr_i.dst_ip[31:16], hdr_i.dst_ip[15:0],
+                         16'(PROTO_UDP), hdr_i.udp_len);
 
   // every byte the length field promised has been summed
   assign complete = rem_known && (rem_c == 16'(used));
@@ -111,7 +112,7 @@ module rx_csum
       csum_valid_o <= beat_valid_i && beat_i.last;
       if (beat_valid_i) begin
         acc_q         <= acc_d;
-        udp_csum_ok_o <= complete && (total == 16'hFFFF);
+        udp_csum_ok_o <= complete && oc_cs_ok(total);
         if (beat_i.last) begin
           in_udp_q    <= 1'b0;
           rem_valid_q <= 1'b0;

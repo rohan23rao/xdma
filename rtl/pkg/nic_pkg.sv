@@ -158,25 +158,75 @@ package nic_pkg;
     logic [TS_W-1:0]      ts;
   } rec_t;
 
-  // Ones' complement add of two 16-bit values, end-around carry folded in.
-  function automatic logic [15:0] oc_add(input logic [15:0] a, input logic [15:0] b);
-    logic [16:0] s;
-    s = {1'b0, a} + {1'b0, b};
-    // cannot carry again: the largest sum is 0x1FFFE
-    return s[15:0] + {15'd0, s[16]};
+  // ---- ones' complement sums in carry-save form ----
+  //
+  // A ones' complement sum is a sum mod 2**16 - 1, so a carry out of bit 15
+  // is worth 1 and goes back in at bit 0. A 3:2 compressor with its carry
+  // word rotated left by one keeps three words as two with the same sum
+  // mod 2**16 - 1, and has no carry chain. A running checksum is kept as
+  // such a pair and never added up.
+  typedef struct packed {
+    logic [15:0] c;
+    logic [15:0] s;
+  } oc_cs_t;
+
+  function automatic oc_cs_t oc_csa(input logic [15:0] a, input logic [15:0] b,
+                                    input logic [15:0] c);
+    logic [15:0] m;
+    oc_cs_t      r;
+    m   = (a & b) | (a & c) | (b & c);
+    r.s = a ^ b ^ c;
+    r.c = {m[14:0], m[15]};
+    return r;
   endfunction
 
-  // Fold a wide sum of 16-bit words down to 16 bits.
-  function automatic logic [15:0] oc_fold(input logic [19:0] s);
-    logic [16:0] f;
-    f = {1'b0, s[15:0]} + {13'd0, s[19:16]};
-    return oc_add(f[15:0], {15'd0, f[16]});
+  // six words to two: three compressors deep
+  function automatic oc_cs_t oc_csa6(input logic [15:0] a, input logic [15:0] b,
+                                     input logic [15:0] c, input logic [15:0] d,
+                                     input logic [15:0] e, input logic [15:0] f);
+    oc_cs_t x;
+    oc_cs_t y;
+    oc_cs_t z;
+    x = oc_csa(a, b, c);
+    y = oc_csa(d, e, f);
+    z = oc_csa(x.s, x.c, y.s);
+    return oc_csa(z.s, z.c, y.c);
   endfunction
 
-  function automatic logic [3:0] popcount8(input logic [7:0] k);
+  // eight words to two: four compressors deep
+  function automatic oc_cs_t oc_csa8(input logic [15:0] a, input logic [15:0] b,
+                                     input logic [15:0] c, input logic [15:0] d,
+                                     input logic [15:0] e, input logic [15:0] f,
+                                     input logic [15:0] g, input logic [15:0] h);
+    oc_cs_t x;
+    oc_cs_t y;
+    oc_cs_t z;
+    oc_cs_t u;
+    oc_cs_t v;
+    x = oc_csa(a, b, c);
+    y = oc_csa(d, e, f);
+    z = oc_csa(g, h, x.s);
+    u = oc_csa(x.c, y.s, y.c);
+    v = oc_csa(z.s, z.c, u.s);
+    return oc_csa(v.s, v.c, u.c);
+  endfunction
+
+  // A correct checksum makes the words sum to 0xFFFF. For a pair that is
+  // s + c = 0xFFFF or 0x1FFFE, the two multiples of 0xFFFF a pair can reach
+  // other than zero. The first means c is the bitwise inverse of s, the
+  // second that both are all ones. A pair is zero only if every word summed
+  // was zero, and that is not a correct checksum. No adder is needed.
+  function automatic logic oc_cs_ok(input oc_cs_t p);
+    return (p.s == ~p.c) || ((&p.s) && (&p.c));
+  endfunction
+
+// Valid bytes in a beat. tkeep is contiguous from lane 0 (the parser
+  // asserts it at the input), so the count is the position of the highest
+  // bit set: a priority encoder, not a population count.
+  function automatic logic [3:0] keep_count(input logic [7:0] k);
     logic [3:0] n;
     n = 4'd0;
-    for (int unsigned i = 0; i < 8; i++) n = n + {3'd0, k[i]};
+    for (int unsigned i = 0; i < 8; i++) if (k[i]) n = 4'(i + 1);
     return n;
   endfunction
 
