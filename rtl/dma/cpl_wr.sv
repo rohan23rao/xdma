@@ -1,30 +1,42 @@
-// Completion writer: one 16-byte entry per packet into the queue's
-// completion ring.
+// Completion ring writer.
 //
-// Entry, little endian:
+// A 16-byte entry at base + 16 * (head mod size):
+//
 //   [15:0]    pkt_len     frame length in bytes (before any truncation)
-//   [31:16]   status      nic_pkg::ST_* bits
+//   [31:16]   status      nic_pkg ST_* bits
 //   [47:32]   flow_id
 //   [55:48]   queue
 //   [63:56]   0
-//   [95:64]   timestamp   cycle the frame's first beat arrived
+//   [95:64]   timestamp   cycle counter at the frame's first beat
 //   [111:96]  cookie      flags[15:0] of the descriptor that was used
 //   [126:112] 0
 //   [127]     phase
 //
 // The phase bit is the inverse of the wrap bit of the head pointer: 1 on the
-// first pass over the ring, 0 on the second, and so on. Software that knows
-// which pass it is on can tell a new entry from an old one without reading
-// the head. It is in the second beat, so the entry is complete when it flips.
+// first pass over the ring, 0 on the second, and so on. Software looks at
+// the entry after the last one it consumed and takes it when the phase bit
+// has the value expected for that pass. It never needs to read the hardware
+// head.
 //
-// The caller asks for a completion only after every write response for the
-// packet's data has come back (see dma_top). The entry itself goes out
-// through dma_wr, which owns the AXI write channels, and the head moves when
-// its own write response arrives. That is the point where software may see
-// it.
+// Packets arrive here as records, in order, when their last data beat has
+// been taken from the packet buffer. A record waits at the head of the
+// queue until the write engine has seen the response for the packet's last
+// data burst. Only then is its completion entry issued: software reads the
+// buffer as soon as it sees the entry, and on AXI the only proof that a
+// write has landed is its B response. Data bursts share one AXI ID, so their
+// responses come back in order and "the last one is back" covers all of
+// them.
 //
-// Latency: memory write latency + 4 cycles, request to head update.
-// Critical path: head -> ring index mask -> 64-bit address add.
+// Three pointers per queue:
+//
+//   alloc  slots promised to packets that have started
+//   wr     entries handed to the write engine
+//   head   entries whose own write response is back; what software and the
+//          interrupt logic see
+//
+// Latency: memory write latency + 3 cycles from the last data response to
+// the head update.
+// Critical path: wr -> ring index mask -> 64-bit address add.
 
 module cpl_wr
   import nic_pkg::*;
@@ -39,96 +51,194 @@ module cpl_wr
   input  logic [NUM_Q-1:0][3:0]         size_i,     // log2 of the ring size
   input  logic [NUM_Q-1:0][PTR_W-1:0]   tail_i,     // entries software has consumed
   output logic [NUM_Q-1:0][PTR_W-1:0]   head_o,
-  output logic [NUM_Q-1:0]              space_o,
+  output logic [NUM_Q-1:0]              space_o,    // a slot can be promised
 
-  input  logic                          req_valid_i,
-  output logic                          req_done_o, // one cycle: entry is in memory
-  input  logic [QID_W-1:0]              req_q_i,
-  input  logic [LEN_W-1:0]              req_len_i,
-  input  logic [STATUS_W-1:0]           req_status_i,
-  input  logic [FLOW_ID_W-1:0]          req_flow_id_i,
-  input  logic [TS_W-1:0]               req_ts_i,
-  input  logic [15:0]                   req_cookie_i,
+  // a packet starts: promise it a slot
+  input  logic                          alloc_stb_i,
+  input  logic [QID_W-1:0]              alloc_q_i,
+
+  // a packet's data has all been queued
+  input  logic                          rec_valid_i,
+  output logic                          rec_ready_o,
+  input  rec_t                          rec_i,
+  output logic                          rec_room_o, // room for one more record
+
+  input  logic [SEQ_W-1:0]              acked_i,    // data bursts answered
 
   // to dma_wr
   output logic                          cpl_valid_o,
   input  logic                          cpl_ready_i,
   output logic [ADDR_W-1:0]             cpl_addr_o,
   output logic [127:0]                  cpl_data_o,
-  input  logic                          cpl_b_stb_i
+  input  logic                          cpl_b_stb_i,
+
+  // the entry is in memory
+  output logic [NUM_Q-1:0]              done_stb_o,
+  output logic [LEN_W-1:0]              done_len_o,
+  output logic [TS_W-1:0]               done_ts_o,
+  output logic                          done_trunc_o
 );
 
   localparam int unsigned QI_W = (NUM_Q > 1) ? $clog2(NUM_Q) : 1;
 
-  typedef enum logic [1:0] {S_IDLE, S_SEND, S_WAITB} state_e;
+  typedef struct packed {
+    logic                 trunc;
+    logic [LEN_W-1:0]     len;
+    logic [QID_W-1:0]     qid;
+    logic [TS_W-1:0]      ts;
+  } ret_t;
 
-  state_e                       state_q;
+  logic [NUM_Q-1:0][PTR_W-1:0]  alloc_q;
+  logic [NUM_Q-1:0][PTR_W-1:0]  wr_q;
   logic [NUM_Q-1:0][PTR_W-1:0]  head_q;
 
-  logic [QID_W-1:0]  q;
+  // ---- records waiting for their data ----
+  logic  rec_rd_valid;
+  logic  rec_rd_ready;
+  rec_t  rec;
+  logic  rec_full;
+
+  fifo #(
+    .WIDTH ($bits(rec_t)),
+    .DEPTH (DMA_REC_DEPTH)
+  ) u_rec_fifo (
+    .clk        (clk),
+    .rst_n      (rst_n),
+    .wr_valid_i (rec_valid_i),
+    .wr_ready_o (rec_ready_o),
+    .wr_data_i  (rec_i),
+    .rd_valid_o (rec_rd_valid),
+    .rd_ready_i (rec_rd_ready),
+    .rd_data_o  (rec),
+    .count_o    (),
+    .empty_o    (),
+    .full_o     (rec_full)
+  );
+
+  assign rec_room_o = !rec_full;
+
+  // ---- entries issued, waiting for their own response ----
+  logic  ret_wr_ready;
+  logic  ret_rd_valid;
+  ret_t  ret_wr;
+  ret_t  ret;
+
+  fifo #(
+    .WIDTH ($bits(ret_t)),
+    .DEPTH (DMA_REC_DEPTH)
+  ) u_ret_fifo (
+    .clk        (clk),
+    .rst_n      (rst_n),
+    .wr_valid_i (rec_rd_ready),
+    .wr_ready_o (ret_wr_ready),
+    .wr_data_i  (ret_wr),
+    .rd_valid_o (ret_rd_valid),
+    .rd_ready_i (cpl_b_stb_i),
+    .rd_data_o  (ret),
+    .count_o    (),
+    .empty_o    (),
+    .full_o     ()
+  );
+
+  assign ret_wr.trunc = rec.trunc;
+  assign ret_wr.len   = rec.len;
+  assign ret_wr.qid   = rec.qid;
+  assign ret_wr.ts    = rec.ts;
+
+  // ---- issue ----
+  logic [QI_W-1:0]   q;
   logic [PTR_W-1:0]  idx_mask;
   logic [PTR_W-1:0]  ring_idx;
   logic              phase;
+  logic              data_landed;
 
-  assign q        = (32'(req_q_i) < NUM_Q) ? req_q_i : '0;
+  // responses of one ID are in order: once as many data bursts have been
+  // answered as were queued up to the end of this packet, all of its data
+  // is in memory
+  assign data_landed = SEQ_W'(acked_i - rec.seq_end) < SEQ_W'(1 << (SEQ_W - 1));
+
+  assign q        = (32'(rec.qid) < NUM_Q) ? QI_W'(rec.qid) : '0;
   assign idx_mask = PTR_W'((32'd1 << size_i[q]) - 32'd1);
-  assign ring_idx = head_q[q] & idx_mask;
-  assign phase    = !head_q[q][size_i[q]];
+  assign ring_idx = wr_q[q] & idx_mask;
+  assign phase    = !wr_q[q][size_i[q]];
+
+  assign cpl_valid_o  = rec_rd_valid && data_landed && ret_wr_ready;
+  assign cpl_addr_o   = {base_i[q][ADDR_W-1:4], 4'd0} + {44'd0, ring_idx, 4'd0};
+  assign rec_rd_ready = cpl_valid_o && cpl_ready_i;
+
+  always_comb begin
+    cpl_data_o               = '0;
+    cpl_data_o[15:0]         = 16'(rec.len);
+    cpl_data_o[31:16]        = 16'(rec.status);
+    cpl_data_o[16+ST_TRUNC]  = rec.trunc;
+    cpl_data_o[47:32]        = rec.flow_id;
+    cpl_data_o[55:48]        = 8'(rec.qid);
+    cpl_data_o[95:64]        = rec.ts;
+    cpl_data_o[111:96]       = rec.cookie;
+    cpl_data_o[127]          = phase;
+  end
+
+  // ---- retire ----
+  logic [QI_W-1:0] rq;
+  assign rq = (32'(ret.qid) < NUM_Q) ? QI_W'(ret.qid) : '0;
+
+  always_comb begin
+    for (int unsigned i = 0; i < NUM_Q; i++) begin
+      done_stb_o[i] = cpl_b_stb_i && (32'(rq) == i);
+    end
+  end
+  assign done_len_o   = ret.len;
+  assign done_ts_o    = ret.ts;
+  assign done_trunc_o = ret.trunc;
+  assign head_o       = head_q;
 
   for (genvar gq = 0; gq < int'(NUM_Q); gq++) begin : gen_space
     logic [PTR_W-1:0] used;
-    assign used        = head_q[gq] - tail_i[gq];
+    assign used        = alloc_q[gq] - tail_i[gq];
     assign space_o[gq] = q_en_i[gq] && (32'(used) < (32'd1 << size_i[gq]));
-  end
-
-  assign head_o      = head_q;
-  assign cpl_valid_o = (state_q == S_SEND);
-  assign cpl_addr_o  = {base_i[q][ADDR_W-1:4], 4'd0} + {44'd0, ring_idx, 4'd0};
-  assign req_done_o  = (state_q == S_WAITB) && cpl_b_stb_i;
-
-  always_comb begin
-    cpl_data_o          = '0;
-    cpl_data_o[15:0]    = 16'(req_len_i);
-    cpl_data_o[31:16]   = 16'(req_status_i);
-    cpl_data_o[47:32]   = req_flow_id_i;
-    cpl_data_o[55:48]   = 8'(req_q_i);
-    cpl_data_o[95:64]   = req_ts_i;
-    cpl_data_o[111:96]  = req_cookie_i;
-    cpl_data_o[127]     = phase;
   end
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      state_q <= S_IDLE;
+      alloc_q <= '0;
+      wr_q    <= '0;
       head_q  <= '0;
     end else begin
       for (int unsigned i = 0; i < NUM_Q; i++) begin
-        if (!q_en_i[i]) head_q[i] <= '0;
-      end
-
-      unique case (state_q)
-        S_IDLE:  if (req_valid_i) state_q <= S_SEND;
-        S_SEND:  if (cpl_ready_i) state_q <= S_WAITB;
-        S_WAITB: begin
-          if (cpl_b_stb_i) begin
-            head_q[q] <= head_q[q] + PTR_W'(1);
-            state_q   <= S_IDLE;
-          end
+        if (alloc_stb_i && (32'(alloc_q_i) == i)) alloc_q[i] <= alloc_q[i] + PTR_W'(1);
+        if (rec_rd_ready && (32'(q) == i))        wr_q[i]    <= wr_q[i] + PTR_W'(1);
+        if (done_stb_o[i])                        head_q[i]  <= head_q[i] + PTR_W'(1);
+        // a disabled queue starts over from slot 0 when it is enabled again
+        if (!q_en_i[i]) begin
+          alloc_q[i] <= '0;
+          wr_q[i]    <= '0;
+          head_q[i]  <= '0;
         end
-        default: state_q <= S_IDLE;
-      endcase
+      end
     end
   end
 
 `ifndef SYNTHESIS
-  // The request holds still until the entry is in memory.
-  a_req_held : assert property (@(posedge clk) disable iff (!rst_n)
-    (state_q != S_IDLE && !req_done_o) |=> (req_valid_i && $stable(req_q_i)))
-    else $error("cpl_wr: request withdrawn before its completion was written");
+  a_b_expected : assert property (@(posedge clk) disable iff (!rst_n)
+    cpl_b_stb_i |-> ret_rd_valid)
+    else $error("cpl_wr: completion response with no entry outstanding");
 
-  a_space : assert property (@(posedge clk) disable iff (!rst_n)
-    (state_q == S_SEND) |-> space_o[QI_W'(q)])
-    else $error("cpl_wr: completion written into a full ring");
+  a_entry_stable : assert property (@(posedge clk) disable iff (!rst_n)
+    (cpl_valid_o && !cpl_ready_i) |=> (cpl_valid_o && $stable(cpl_data_o) &&
+                                       $stable(cpl_addr_o)))
+    else $error("cpl_wr: entry changed while being handed over");
+
+  for (genvar gq = 0; gq < int'(NUM_Q); gq++) begin : gen_sva
+    // head <= wr <= alloc, and alloc never laps what software has consumed
+    a_order : assert property (@(posedge clk) disable iff (!rst_n)
+      q_en_i[gq] |-> ((PTR_W'(wr_q[gq] - head_q[gq]) <= PTR_W'(2 * DMA_REC_DEPTH)) &&
+                      (PTR_W'(alloc_q[gq] - wr_q[gq]) <= PTR_W'(2 * DMA_REC_DEPTH))))
+      else $error("cpl_wr: pointers out of order");
+
+    a_no_overrun : assert property (@(posedge clk) disable iff (!rst_n)
+      q_en_i[gq] |-> (32'(PTR_W'(alloc_q[gq] - tail_i[gq])) <= (32'd1 << size_i[gq])))
+      else $error("cpl_wr: completion ring overrun");
+  end
 `endif
 
 endmodule : cpl_wr
