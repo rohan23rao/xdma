@@ -220,6 +220,31 @@ async def test_completions_share_bursts(dut):
 
 
 @cocotb.test()
+async def test_completions_fill_a_burst(dut):
+    """Fifteen bursts open and a slave that is slow to take addresses but
+    answers in clumps: entries become ready faster than anything can be
+    launched, so a shared burst fills to its 16 beats and the next entry has
+    to start a new one. The memory model fails a burst of more than 16."""
+    tb = await bring_up(dut, flows=FLOWS, rx_kw=dict(gap=3),
+                        mem_kw=dict(latency=150, jitter=4, p_awready=0.05),
+                        cfg=dict(max_outstanding=15))
+    bursts = []
+
+    def on_aw(addr, n, bid):
+        if bid != 0:
+            bursts.append(n)
+    tb.mem.on_aw = on_aw
+
+    rng = random.Random(38)
+    for _ in range(600):
+        tb.send(frame(rng, 18))
+    await tb.finish(timeout=900000, expect_no_drops=False)
+    assert sum(n // 2 for n in bursts) == tb.host.queues[1].received
+    assert max(bursts) == 16, sorted(set(bursts))
+    assert bursts.count(16) > 3, bursts.count(16)
+
+
+@cocotb.test()
 async def test_lone_completion_not_starved(dut):
     """One packet for queue 0 in the middle of queue 1 traffic that keeps
     every write slot busy. Data bursts go ahead of a waiting completion
