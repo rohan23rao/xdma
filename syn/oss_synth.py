@@ -192,6 +192,12 @@ def opensta(top, lib, netlist, period_ns, outdir, driver=None, bb_lib=None):
             f"{os.path.basename(lib)} is missing timing data: {blind} timing "
             f"groups with no table model, {notmpl} references to undeclared "
             f"templates. Re-merge the Liberty with merge_lib.py.")
+    m = re.search(r"^STA_RESET_DATA_PINS\s+(\d+)", txt, re.M)
+    if m and int(m.group(1)):
+        raise SystemExit(
+            f"{top}: the reset reaches {m.group(1)} flop data pins. A register "
+            "without a reset value is written inside a block that has an "
+            "asynchronous reset; move it to a block of its own.")
     m = re.search(r"^STA_MIN_PERIOD_NS\s+([0-9.]+)", txt, re.M)
     min_period = float(m.group(1)) if m else None
 

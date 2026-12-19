@@ -44,6 +44,27 @@ foreach rp {arst_n rst_n} {
 set rs [get_cells -quiet *u_reset_sync*]
 if {[llength $rs] > 0} { set_false_path -from $rs }
 
+# The reset must only reach asynchronous pins. If it reaches a D pin, some
+# register is written in a reset block without being reset there, the reset
+# has become a data input to its enable, and the slew of that untimed net
+# leaks into ordinary paths. Counted here, reported by oss_synth.py.
+set rst_d 0
+set rst_src {}
+foreach rp {arst_n rst_n} {
+  if {[llength [get_ports -quiet $rp]] > 0} { lappend rst_src [get_ports $rp] }
+}
+if {[llength $rs] > 0} {
+  foreach p [get_pins -quiet -of_objects $rs] {
+    if {[get_property $p direction] eq "output"} { lappend rst_src $p }
+  }
+}
+foreach src $rst_src {
+  foreach e [get_fanout -from $src -flat -endpoints_only] {
+    if {[string match "*/D" [get_full_name $e]]} { incr rst_d }
+  }
+}
+puts "STA_RESET_DATA_PINS $rst_d"
+
 # Ports are bit-blasted after flattening (`m_axi_wdata[10]`), so direction comes
 # from the tool, not from the name suffix.
 proc data_inputs {} {
