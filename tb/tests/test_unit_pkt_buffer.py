@@ -187,5 +187,5 @@ async def test_random_with_backpressure(dut):
 @pytest.mark.unit
 def test_pkt_buffer():
     run(toplevel="pkt_buffer", test_module="test_unit_pkt_buffer",
-        sources=[lib("fifo"), lib("sram_1rw")] + rtl("rx/pkt_buffer"),
+        sources=[lib("fifo"), lib("sram_1r1w")] + rtl("rx/pkt_buffer"),
         parameters={"WORDS": WORDS, "META_DEPTH": META_DEPTH})

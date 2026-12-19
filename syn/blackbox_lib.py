@@ -3,11 +3,11 @@
 
 yosys writes a black-box instance with its parameters attached:
 
-    sram_1rw #(.DEPTH(32'd64), .WIDTH(32'd256)) \\u_l2.gen_way[0].u_data (...)
+    sram_1r1w #(.DEPTH(32'd64), .WIDTH(32'd256)) \\u_l2.gen_way[0].u_data (...)
 
 OpenSTA's Verilog reader does not accept the `#(...)`, and one Liberty cell
 cannot cover instances with different bus widths. Each instance is renamed to
-a cell named after its configuration, e.g. `sram_1rw_D64_W256`, and a Liberty
+a cell named after its configuration, e.g. `sram_1r1w_D64_W256`, and a Liberty
 is written with one cell per configuration.
 
 There is no memory compiler behind these, so the timing is an assumption: one
@@ -22,7 +22,7 @@ import math
 import re
 import sys
 
-# `sram_1rw #( .DEPTH(32'd64), .WIDTH(32'd256) ) <instance> (`
+# `sram_1r1w #( .DEPTH(32'd64), .WIDTH(32'd256) ) <instance> (`
 # The parameter list contains parentheses, so its body is matched as
 # "non-parens, or one balanced pair".
 INST = re.compile(
@@ -46,7 +46,7 @@ def widths(params):
     w = params.get("WIDTH", 32)
     d = params.get("DEPTH", 64)
     abits = max(1, int(math.ceil(math.log2(d))) if d > 1 else 1)
-    return {"addr_i": abits, "wdata_i": w, "wmask_i": w // 8, "rdata_o": w}
+    return {"waddr_i": abits, "raddr_i": abits, "wdata_i": w, "rdata_o": w}
 
 
 def setup_arc(ps):
@@ -99,7 +99,7 @@ def main(netlist, out_lib, clk_to_q_ps, setup_ps):
                 "    area : 0.0;",
                 "    pin (clk) { direction : input; clock : true; "
                 "capacitance : 0.001; }",
-                "    pin (en_i) { direction : input; capacitance : 0.001;"
+                "    pin (re_i) { direction : input; capacitance : 0.001;"
                 + setup_arc(setup_ps) + " }",
                 "    pin (we_i) { direction : input; capacitance : 0.001;"
                 + setup_arc(setup_ps) + " }"]
