@@ -60,7 +60,9 @@ if {[llength $rs] > 0} {
 }
 foreach src $rst_src {
   foreach e [get_fanout -from $src -flat -endpoints_only] {
-    if {[string match "*/D" [get_full_name $e]]} { incr rst_d }
+    set n [get_full_name $e]
+    # the synchronizer's own second stage is a data pin by design
+    if {[string match "*/D" $n] && ![string match "*u_reset_sync*" $n]} { incr rst_d }
   }
 }
 puts "STA_RESET_DATA_PINS $rst_d"
