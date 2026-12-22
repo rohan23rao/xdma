@@ -9,10 +9,10 @@ write. Nothing is typed in.
 <!-- report:commits -->
 | version | commit |
 |---|---|
-| v4 | `63f66cb962` |
-| v3 | `73b62949fb` |
-| v2 | `ba518bafb7` |
-| v1 | `311fff382a` |
+| v4 | `f9bec85107` |
+| v3 | `e03f2742d3` |
+| v2 | `600312f7d5` |
+| v1 | `28ae07480d` |
 <!-- /report:commits -->
 
 ## How the benchmark works
